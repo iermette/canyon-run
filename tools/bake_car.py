@@ -9,7 +9,7 @@ Usage:
   bake_car.py <raw.png> <out.png> [--flip]
 
 The game draws the output centered and scaled so that SPRITE_BODY_PX maps to
-the vehicle's `len`; wheels and lights are painted procedurally by the game.
+the vehicle's `len`; lights are painted procedurally by the game.
 """
 import argparse
 import numpy as np

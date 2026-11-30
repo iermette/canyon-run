@@ -1,6 +1,6 @@
 import { roundRectPath } from './utils.js';
 import { CARS } from './vehicleData.js';
-import { carSprite, loadCarSprite, spriteContent, SPRITE_BODY_PX, SPRITE_W, SPRITE_H } from './carSprites.js';
+import { carSprite, loadCarSprite, SPRITE_BODY_PX, SPRITE_W, SPRITE_H } from './carSprites.js';
 
 // Vehicle catalog — every car is drawn top-down in local coordinates, centered
 // on (0,0) with the nose pointing +x. Sizes stay comparable to the old set
@@ -46,9 +46,9 @@ function stripeColor(body) {
 // length: [frontEdge, rearEdge] measured from the center. Feature flags drive
 // the distinctive bits of each silhouette.
 // CAR_SCALE scales every car by hand (visual size, sprite draw, collision
-// circles, wheel/canopy fractions all derive from len/wid — nothing else
-// hardcodes car sizes), so the nominal values below stay the "original" ones.
-const CAR_SCALE = 2;
+// circles, and the water-contact `wheelPts` all derive from len/wid — nothing
+// else hardcodes car sizes), so the nominal values below stay the "original" ones.
+const CAR_SCALE = 2.8;  // 2.0 * 1.4 — cars are 40% bigger
 const ARCH_NOMINAL = {
   HY: { len: 46, wid: 23, r: 6,  wing: 1.0, canopy: [0.16, 0.60], splitter: true,  mirrors: true  },
   SC: { len: 44, wid: 22, r: 6,  wing: 0.8, canopy: [0.16, 0.58], splitter: true,  mirrors: true  },
@@ -69,26 +69,6 @@ for (const k of Object.keys(ARCH_NOMINAL)) {
 
 // ---- parametric 8-bit painter -------------------------------------------------
 
-function paintWheels(ctx, len, wid, tall) {
-  // Tires hug the body: only `out` units peek past the edge, the rest is
-  // hidden under the body sprite (drawn on top). The body content is
-  // `wid` units tall, centered on 0, so the edge is at ±wid/2.
-  const h = tall ? 10 : 9;
-  const w = 18;
-  const out = 5.5; // how far the tire sticks past the body edge
-  const yH = wid / 2;
-  const xF = len / 2 - 13;
-  const xR = -len / 2 + 30;
-  // rubber body (lighter than the road so it reads as a wheel) + dark rim stripe
-  for (const x of [xF, xR]) {
-    ctx.fillStyle = '#2b2f38';
-    roundRectPath(ctx, x - w / 2, -yH - out, w, h, 3); ctx.fill();
-    roundRectPath(ctx, x - w / 2, yH - h + out, w, h, 3); ctx.fill();
-    ctx.fillStyle = '#16181f';
-    roundRectPath(ctx, x - w / 2 + 2.5, -yH - out + 2, w - 5, h - 4, 2); ctx.fill();
-    roundRectPath(ctx, x - w / 2 + 2.5, yH - h + out + 2, w - 5, h - 4, 2); ctx.fill();
-  }
-}
 
 function paintBody(ctx, p, body, roof, stripe) {
   const L = p.len, W = p.wid, r = p.r;
@@ -186,7 +166,6 @@ function paintBody(ctx, p, body, roof, stripe) {
 
 function drawCar(ctx, car, state = {}, now = 0) {
   const p = ARCH[car.arch] || ARCH.CU;
-  paintWheels(ctx, p.len, p.wid, !!p.tall);
   paintBody(ctx, p, car.body, car.roof, car.stripe);
   drawLights(ctx, p, state, now);
 }
@@ -325,19 +304,11 @@ function buildVehicle(c, i) {
     draw: (ctx, state = {}, now = 0) => {
       const spr = carSprite(c.id);
       if (spr) {
-        // shadow (same offset as the painter), procedural wheels under the body,
-        // then the baked body sprite scaled so its SPRITE_BODY_PX long axis maps
+        // shadow (same offset as the painter), then the baked body sprite scaled so its SPRITE_BODY_PX long axis maps
         // to this vehicle's len, and the light overlays on top.
         ctx.fillStyle = 'rgba(8,10,14,0.32)';
         roundRectPath(ctx, -L / 2 + 3, -W / 2 + 4, L, W, r); ctx.fill();
         const s = L / SPRITE_BODY_PX;
-        // Wheels hug the sprite's ACTUAL content width, not the nominal painter
-        // width: the bake normalizes only the long axis (SPRITE_BODY_PX), so the
-        // content height varies per sprite and can be noticeably narrower than
-        // the painter's wid — wheels placed at wid would stick out past the body.
-        const contentH = (spriteContent(c.id) || {}).h;
-        const wheelWidth = contentH ? contentH * s : W;
-        paintWheels(ctx, L, wheelWidth, !!p.tall);
         ctx.save();
         ctx.scale(s, s);
         ctx.drawImage(spr, -SPRITE_W / 2, -SPRITE_H / 2);

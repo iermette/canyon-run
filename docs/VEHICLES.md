@@ -9,7 +9,7 @@ Le niveau de qualité cible est la référence **Mazda RX-7 FD** — `car_mazda-
 ## 0. Objectif & contrat du sprite
 
 - **1 sprite par véhicule** = la **carrosserie seule**, vue **du dessus**, **sans roues**.
-- Le jeu **composite** ensuite : `ombre` + **sprite carrosserie** + **roues procedurales** + **feux**.
+- Le jeu **composite** ensuite : `ombre` + **sprite carrosserie** + **feux**.
 - Les **pneus/roues ne sont PAS dans l'image** (elles sont dessinées par le jeu) → le prompt doit **exclure les roues**.
 - Taille de sortie jeu : **256×128** (ratio ~2:1). Génération à **1024×512**, réduite au bake.
 
@@ -163,7 +163,7 @@ Le PNG sortant (1024×512, fond vert) passe par le **bake officiel du dépôt** 
 4. **Normalisation** à la taille du jeu (**256×128**, ratio ~2:1)
 5. **Contrôle d'aspect** (voir §8)
 
-Le jeu composite ensuite : **ombre + carrosserie (sprite) + roues procedurales + feux**.
+Le jeu composite ensuite : **ombre + carrosserie (sprite) + feux**.
 
 ---
 
@@ -229,7 +229,7 @@ catalog.json (267) → pour chaque voiture :
 | Orientation inversée (capo à gauche) | le modèle flip aléatoirement | `nose_dir.py` + flip manuel si besoin |
 | Fond vert dégradé (non keyable) | « green background » seul | « solid **uniform** green **screen** background » |
 | Pneus visibles dans la sprite | non demandé explicitement | « NO wheels, NO tires, NO rims » pos **et** négatif |
-| Sprite avec roues (à ne pas intégrer) | générée trop tôt | carrosserie **seule** ; les roues sont procedurales dans le jeu |
+| Sprite avec roues (à ne pas intégrer) | générée trop tôt | carrosserie **seule** ; les roues ne sont plus dessinées par le jeu |
 
 ---
 

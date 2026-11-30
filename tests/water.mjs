@@ -34,10 +34,18 @@ const marginAt = (x, y) => {
   const info = world.trackInfoAt(x, y);
   return info.dist - info.section.width / 2 - 10;
 };
+// The deep point must be far enough from every edge that the biggest-footprint
+// archetypes keep every wheel in the drink — a 40% bigger car needs the same
+// clearance the old one did, so we require the longest (muscle) and widest
+// (hypercar) archetypes to fit before counting the margin.
+const worstX = VEHICLES.find((v) => v.arch === 'MU') || sports;
+const worstY = VEHICLES.find((v) => v.arch === 'HY') || sports;
 let deep = null;
 for (let i = 1; i < 60; i++) for (let j = 1; j < 60; j++) {
   const x = wrect.x + wrect.w * i / 60, y = wrect.y + wrect.h * j / 60;
   if (!world.inWater(x, y)) continue;
+  if (waterContact(at(new Car(world, worstX), x, y, 0), world).wet !== 4) continue;
+  if (worstY !== worstX && waterContact(at(new Car(world, worstY), x, y, 0), world).wet !== 4) continue;
   const m = marginAt(x, y);
   if (m > (deep?.m ?? -1)) deep = { x, y, m };
 }
