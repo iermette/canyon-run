@@ -12,14 +12,18 @@ function drive(seed, maxTime = 150) {
   const world = createWorld(seed);
   const car = new Car(world);
   const dt = 1 / 240;
-  let t = 0, crashes = 0, offAccum = 0, curOff = 0, maxOffStreak = 0;
+  let t = 0, crashes = 0, offAccum = 0, curOff = 0, maxOffStreak = 0, steerSm = 0;
+  let progress = 0; // furthest furthest-s reached — self-intersecting courses
+  // make the local closest-point fall backwards (car on the wrong branch),
+  // so the pursuit target anchors to this monotonic floor instead.
 
   while (t < maxTime) {
     const info = world.trackInfoAt(car.x, car.y);
     if (info.s >= world.finishS - 1) return { seed, ok: true, t, crashes };
+    progress = Math.max(progress, info.s);
 
     // Pursuit target: a point ahead on the centerline...
-    let tp = pointAt(world.cl, Math.min(info.s + 260, world.finishS - 5));
+    let tp = pointAt(world.cl, Math.min(progress + 260, world.finishS - 5));
 
     // ...shifted toward the free side of the nearest obstacle dead ahead —
     // the road is wide enough to pass on the far side, so aim there instead
@@ -57,9 +61,18 @@ function drive(seed, maxTime = 150) {
     let da = Math.atan2(tp.y - car.y, tp.x - car.x) - car.angle;
     while (da > Math.PI) da -= 2 * Math.PI;
     while (da < -Math.PI) da += 2 * Math.PI;
-    const steer = clamp(da * 1.6, -1, 1);
+    // Smooth the steer command: a raw proportional gain on a fast-yawing
+    // car oscillates and makes the pursuit loop unsettleable. Low-pass it so
+    // the AI tracks the centerline cleanly instead of hunting around it.
+    const steerTarget = clamp(da * 1.6, -1, 1);
+    steerSm += (steerTarget - steerSm) * Math.min(1, dt * 6);
+    const steer = steerSm;
 
-    car.update(dt, { throttle: 1, steer });
+    // A human brakes for a tight corner; an AI that floors the throttle
+    // everywhere can never hold one — slow down when facing a sharp turn.
+    const throttle = Math.abs(da) < 0.25 ? 1 : 0.3;
+
+    car.update(dt, { throttle, steer });
 
     if (getHitObstacle(car, world.obstacles)) {
       crashes++;

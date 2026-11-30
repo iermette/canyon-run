@@ -286,7 +286,7 @@ function buildVehicle(c, i) {
   const nosCap    = topSpeed + (oldNos - oldStock);             // NEW NOS top = +old increment
   const accel     = Math.round(1.4 * topSpeed * (1 + 0.6 * (1 - Na[i]))); // launch to reach topSpeed
   const brake     = Math.round(380 + Ncls[i] * 200);            // 380..580
-  const turnRate = +(0.48 + 0.14 * Nhd[i]).toFixed(3);          // 0.48..0.62 rad/s (low-grip turns less)
+  const turnRate = +(0.576 + 0.168 * Nhd[i]).toFixed(3);         // 0.60..0.775 rad/s (low-grip turns less)
   const grip     = +(0.40 + 0.60 * Nhd[i]).toFixed(3);          // 0.40..1.00 lateral grip (rear snap-back)
   const reverseMax = -Math.round(95 + Ntop[i] * 55);            // -95..-150
 

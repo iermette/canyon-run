@@ -19,7 +19,7 @@ const GRIP_SPEED = 140;     // steering starts biting at this speed (low-speed r
 // car re-grips. A low-grip car hits the limit sooner and slides wide.
 const ALIGN_BASE = 8;       // snap-back rate (1/s) at full grip
 const GRIP_HOLD  = 200;     // above this speed the car starts to lose lateral grip
-const A_MAX      = 300;     // lateral-grip limit (u/s²) for a full-grip car —
+const A_MAX      = 360;     // lateral-grip limit (u/s²) for a full-grip car —
                             // set so a mid-grip car turns clean (front wheels) up to
                             // ~80% of its top speed, then the rear breaks on flat-out turns
 const MAX_SLIP   = 0.35;    // slip angle (rad) per unit of excess lateral force
