@@ -235,7 +235,8 @@ catalog.json (267) → pour chaque voiture :
 
 ## 12. État actuel
 
-- ✅ **AE86** (blanc) — photo-réaliste, niveau Mazda ✓
-- ⚠️ **Countach** — 8-bit (ancienne recette) → à **régénérer** avec la recette photo-réaliste §4
-- ✅ **Pipeline** : loader sprite + fallback peintre · bake · batch · détecteur d'orientation
-- ⏳ **267 voitures** : à générer avec la recette §4 (photo-réaliste), 2 GPU en parallèle
+- ✅ **267/267 voitures** — générées (sorties VM ComfyUI), bakées et installées dans `assets/car_<id>.png` ✓
+- ✅ **Pipeline** : loader sprite + fallback peintre · bake (`tools/bake_car.py`) · batch (`tools/batch.mjs`) · détecteur d'orientation → intégration (`tools/install_existing.mjs`)
+- ✅ **`tools/install_existing.mjs`** : télécharge et bake les sorties VM existantes (sans régénération) ; gate aspect 1.8–3.0 ; les assets déjà installés ne sont jamais écrasés ; préférence `mazda-rx7-fd` → `_00002_.png`
+- ⚠️ **Countach** — sprite préexistant (8-bit, ancienne recette) → laissé tel quel pour la revue visuelle
+- ⚠️ **Revue visuelle** des 267 sprites : à réaliser (détecteur d'orientation ≈ 90-95 % — cf. ⚠️ ligne 176)
