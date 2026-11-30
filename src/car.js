@@ -25,6 +25,19 @@ const A_MAX      = 300;     // lateral-grip limit (u/s²) for a full-grip car �
 const MAX_SLIP   = 0.35;    // slip angle (rad) per unit of excess lateral force
 export { GRIP_SPEED, ALIGN_BASE, GRIP_HOLD, A_MAX, MAX_SLIP };
 
+// ---- surface friction + braking load transfer (Sornette, exotype60) ----
+// Option B: a traction coefficient f per surface. It scales ALL forces that
+// stand on grip — accel, brake and the lateral grip. Low-f surfaces (grass,
+// water) are grabbed less hard, harder to hold corners and harder to hold
+// speed. Default 'track' = 1.0.
+export const SURFACE_FRICTION = Object.freeze({ track: 1.0, grass: 0.75, water: 0.5 });
+export function surfaceFriction(surface) { return SURFACE_FRICTION[surface] ?? 1.0; }
+
+// Option A: under braking, weight transfers FORWARD, unloading the rear — the
+// classic brake-in-turn slide. The available lateral grip drops by this
+// factor, so the rear breaks loose earlier exactly where a driver struggles.
+export const BRAKE_GRIP_MULT = 0.8;
+
 export class Car {
   constructor(world, vehicle = VEHICLES[0]) {
     this.world = world;
@@ -78,16 +91,17 @@ export class Car {
     this.knockY += dirY * v;
   }
 
-  update(dt, drive) {
+  update(dt, drive, surface = 'track') {
     const s = this.vehicle.stats;
     const turbo = !!drive.turbo; // catching a car ahead (see turbo.js)
     const nos = this.nos.active; // NOS injection firing (see nos.js)
     const braking = drive.throttle < 0 && this.speed > 5; // forward + brake
+    const friction = surfaceFriction(surface);
 
     // ---- longitudinal (NOS multiplies the acceleration, point 2) ----
     const accelMult = (turbo ? TURBO_ACCEL_MULT : 1) * (nos ? NOS_ACCEL_MULT : 1);
-    if (drive.throttle > 0) this.speed += s.accel * accelMult * dt;
-    else if (drive.throttle < 0) this.speed -= s.brake * dt;
+    if (drive.throttle > 0) this.speed += s.accel * accelMult * friction * dt;
+    else if (drive.throttle < 0) this.speed -= s.brake * friction * dt;
     else this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), ROLL_FRICTION * dt);
 
     this.speed -= this.speed * DRAG * dt; // drag always opposes motion
@@ -122,7 +136,9 @@ export class Car {
     const throttle = Math.max(0, drive.throttle || 0);
     const steerRate = Math.abs(drive.steer) * s.turnRate * Math.abs(grip);
     const aDemand = Math.abs(this.speed) * steerRate;                       // u/s² — centrifugal force
-    const aAvail = A_MAX * (s.grip || 0.7) * (1 - 0.4 * throttle);          // u/s² — lateral grip
+    // Option B: surface friction scales the grip; Option A: braking unloads the
+    // rear, shrinking the lateral budget so the rear breaks loose in the turn.
+    const aAvail = A_MAX * (s.grip || 0.7) * friction * (1 - 0.4 * throttle) * (braking ? BRAKE_GRIP_MULT : 1);  // u/s² — lateral grip
     const excess = Math.min(3, Math.max(0, (aDemand - aAvail) / aAvail));  // 0 = clean, >0 = drifting
     const targetSlip = excess * MAX_SLIP * (drive.steer >= 0 ? 1 : -1);
     const alignRate = ALIGN_BASE * (s.grip || 0.7) * clamp(GRIP_HOLD / Math.max(this.speed, 1), 0, 1);

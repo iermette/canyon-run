@@ -263,7 +263,12 @@ function frame(now) {
       const chase = chaseTarget(world, car, remotes, now);
       const turbo = chase !== null && input.isDown('Space');
       turboState = chase === null ? null : (turbo ? 'on' : 'ready');
-      car.update(dt, { ...input.readDrive(), turbo });
+      // Surface for friction (car.update Option B): in-water beats the road
+      // classification, off-track grass is the only other non-road surface.
+      const surfInfo = world.trackInfoAt(car.x, car.y);
+      const preDrink = waterContact(car, world);
+      const surface = preDrink.wet > 0 ? 'water' : (isOffTrack(surfInfo) ? 'grass' : 'track');
+      car.update(dt, { ...input.readDrive(), turbo }, surface);
       const hit = getHitObstacle(car, world.obstacles);
       const drink = hit ? { wet: 0, sunk: false } : waterContact(car, world);
       if (hit) {

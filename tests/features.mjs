@@ -3,7 +3,7 @@
 // — no DOM; the drift test drives a Car against a minimal mock world.
 // Deterministic (rng is injected where it matters).
 import { NOS, NOS_CHARGES, NOS_DURATION } from '../src/nos.js';
-import { Car } from '../src/car.js';
+import { Car, surfaceFriction, BRAKE_GRIP_MULT } from '../src/car.js';
 import {
   FAMILY_COUNT, FAMILIES, familyOf, pickFamilyIndex, Roulette,
 } from '../src/families.js';
@@ -81,6 +81,60 @@ function ok(cond, msg) {
   for (let i = 0; i < 90; i++) { car.update(0.016, { throttle: 0, steer: 0 }); car.speed = 200; }
   let s = car.angle - car.velAngle; while (s > Math.PI) s -= 2 * Math.PI; while (s < -Math.PI) s += 2 * Math.PI;
   ok(Math.abs(s) < 0.15, `re-grips when you lift off (0.3 rad -> ${deg(Math.abs(s))})`);
+}
+
+// ---- Surface friction + braking load transfer (Sornette, exotype60) ----
+// Option B: a per-surface traction coefficient f scales accel, braking and
+// lateral grip. Option A: braking transfers weight forward and unloads the
+// rear — the lateral grip drops, so the rear breaks loose in the turn.
+{
+  const world = { carStart: () => ({ x: 0, y: 0, angle: 0 }) };
+  const lowGrip = VEHICLES.reduce((a, b) => (b.stats.grip < a.stats.grip ? b : a));
+  const deg = (r) => (r * 180 / Math.PI).toFixed(1) + '°';
+
+  const steadySlip = (vehicle, speed, drive, surface, steps = 900) => {
+    const c = new Car(world, vehicle);
+    c.angle = 0; c.velAngle = 0; c.x = 0; c.y = 0;
+    for (let i = 0; i < steps; i++) { c.update(0.016, drive, surface); c.speed = speed; }
+    let slip = c.angle - c.velAngle;
+    while (slip > Math.PI) slip -= 2 * Math.PI;
+    while (slip < -Math.PI) slip += 2 * Math.PI;
+    return Math.abs(slip);
+  };
+
+  // --- Option B: the table + the fallback ---
+  ok(surfaceFriction('track') === 1.0 && surfaceFriction('grass') === 0.75 && surfaceFriction('water') === 0.5,
+     'friction table (track 1.0 / grass 0.75 / water 0.5)');
+  ok(surfaceFriction('sand') === 1.0, 'unknown surface falls back to 1.0');
+
+  // --- Option B: longitudinal forces scale with friction ---
+  const accelOf = (surface) => {
+    const c = new Car(world, lowGrip);
+    c.angle = 0; c.x = 0; c.y = 0; c.speed = 0;
+    for (let i = 0; i < 60; i++) c.update(0.016, { throttle: 1, steer: 0 }, surface);
+    return c.speed;
+  };
+  const aTrack = accelOf('track'), aGrass = accelOf('grass');
+  ok(aGrass < aTrack, `grass accel (${aGrass.toFixed(1)} u/s) < track (${aTrack.toFixed(1)} u/s)`);
+
+  const brakeOf = (surface) => {
+    const c = new Car(world, lowGrip);
+    c.angle = 0; c.x = 0; c.y = 0; c.speed = 300;
+    for (let i = 0; i < 60; i++) c.update(0.016, { throttle: -1, steer: 0 }, surface);
+    return c.speed;
+  };
+  const bTrack = brakeOf('track'), bGrass = brakeOf('grass');
+  ok(bGrass > bTrack, `braking weaker on grass (${bGrass.toFixed(1)} u/s > track ${bTrack.toFixed(1)} u/s)`);
+
+  // --- Option B: lateral grip on grass loosens the rear ---
+  const sTrack = steadySlip(lowGrip, 280, { throttle: 0, steer: 1 }, 'track');
+  const sGrass = steadySlip(lowGrip, 280, { throttle: 0, steer: 1 }, 'grass');
+  ok(sGrass > sTrack, `grass slides more than track (${deg(sGrass)} > ${deg(sTrack)})`);
+
+  // --- Option A: braking unloads the rear — more slip in a turn than coasting ---
+  const sCoast = steadySlip(lowGrip, 280, { throttle: 0, steer: 1 }, 'track');
+  const sBrake = steadySlip(lowGrip, 280, { throttle: -1, steer: 1 }, 'track');
+  ok(sBrake > sCoast, `braking slides more than coasting (${deg(sBrake)} > ${deg(sCoast)})`);
 }
 
 // ---- Families (point 1): five speed bands, a partition of the catalog ----
