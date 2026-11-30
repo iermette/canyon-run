@@ -15,3 +15,10 @@ npm-debug.log*
 # OS
 .DS_Store
 Thumbs.db
+
+# Debug screenshots at repo root
+/*.png
+
+# Raw ComfyUI generation outputs
+assets/mcp_unet_*.png
+assets/wf_*.png
