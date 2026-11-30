@@ -1,6 +1,6 @@
 import { roundRectPath } from './utils.js';
 import { CARS } from './vehicleData.js';
-import { carSprite, loadCarSprite, SPRITE_BODY_PX, SPRITE_W, SPRITE_H } from './carSprites.js';
+import { carSprite, loadCarSprite, spriteContent, SPRITE_BODY_PX, SPRITE_W, SPRITE_H } from './carSprites.js';
 
 // Vehicle catalog — every car is drawn top-down in local coordinates, centered
 // on (0,0) with the nose pointing +x. Sizes stay comparable to the old set
@@ -70,21 +70,23 @@ for (const k of Object.keys(ARCH_NOMINAL)) {
 // ---- parametric 8-bit painter -------------------------------------------------
 
 function paintWheels(ctx, len, wid, tall) {
-  const h = tall ? 6 : 5;
-  const w = 10;
+  // Tires hug the body: only `out` units peek past the edge, the rest is
+  // hidden under the body sprite (drawn on top). The body content is
+  // `wid` units tall, centered on 0, so the edge is at ±wid/2.
+  const h = tall ? 10 : 9;
+  const w = 18;
+  const out = 5.5; // how far the tire sticks past the body edge
   const yH = wid / 2;
-  const xF = len / 2 - 10;
-  const xR = -len / 2 + 12;
-  ctx.fillStyle = '#14161b';
+  const xF = len / 2 - 13;
+  const xR = -len / 2 + 30;
+  // rubber body (lighter than the road so it reads as a wheel) + dark rim stripe
   for (const x of [xF, xR]) {
-    roundRectPath(ctx, x - w / 2, -yH - h / 2 - 1, w, h, 2); ctx.fill();
-    roundRectPath(ctx, x - w / 2, yH - h / 2 + 1, w, h, 2); ctx.fill();
-  }
-  // hubs (a lighter dot so the wheels read as wheels, not blobs)
-  ctx.fillStyle = '#3a4048';
-  for (const x of [xF, xR]) {
-    ctx.fillRect(x - 1.5, -yH - h / 2 + 1, 3, 3);
-    ctx.fillRect(x - 1.5, yH - h / 2 - 1, 3, 3);
+    ctx.fillStyle = '#2b2f38';
+    roundRectPath(ctx, x - w / 2, -yH - out, w, h, 3); ctx.fill();
+    roundRectPath(ctx, x - w / 2, yH - h + out, w, h, 3); ctx.fill();
+    ctx.fillStyle = '#16181f';
+    roundRectPath(ctx, x - w / 2 + 2.5, -yH - out + 2, w - 5, h - 4, 2); ctx.fill();
+    roundRectPath(ctx, x - w / 2 + 2.5, yH - h + out + 2, w - 5, h - 4, 2); ctx.fill();
   }
 }
 
@@ -328,8 +330,14 @@ function buildVehicle(c, i) {
         // to this vehicle's len, and the light overlays on top.
         ctx.fillStyle = 'rgba(8,10,14,0.32)';
         roundRectPath(ctx, -L / 2 + 3, -W / 2 + 4, L, W, r); ctx.fill();
-        paintWheels(ctx, L, W, !!p.tall);
         const s = L / SPRITE_BODY_PX;
+        // Wheels hug the sprite's ACTUAL content width, not the nominal painter
+        // width: the bake normalizes only the long axis (SPRITE_BODY_PX), so the
+        // content height varies per sprite and can be noticeably narrower than
+        // the painter's wid — wheels placed at wid would stick out past the body.
+        const contentH = (spriteContent(c.id) || {}).h;
+        const wheelWidth = contentH ? contentH * s : W;
+        paintWheels(ctx, L, wheelWidth, !!p.tall);
         ctx.save();
         ctx.scale(s, s);
         ctx.drawImage(spr, -SPRITE_W / 2, -SPRITE_H / 2);
