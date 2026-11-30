@@ -71,10 +71,11 @@ const now = performance.now();
   ok(boosted.speed > plain.speed * 1.1, `turbo pulls ahead (${boosted.speed.toFixed(0)} vs ${plain.speed.toFixed(0)} u/s)`);
   ok(boosted.speed <= sports.stats.maxSpeed * TURBO_MAX_MULT + 1e-6, 'never above the boosted ceiling');
 
-  // Cut-off eases back to the normal ceiling instead of clamping hard.
-  boosted.speed = 450;
+  // Cut-off: a car above the stock ceiling (post-boost) hard-drops back to it
+  // (the stock top is now the ceiling, so it can't coast above it).
+  boosted.speed = sports.stats.maxSpeed * 1.5;
   boosted.update(dt, { throttle: 0 });
-  ok(boosted.speed > 420, `turbo cut-off eases down (${boosted.speed.toFixed(1)}, not a jump to ${sports.stats.maxSpeed})`);
+  ok(Math.abs(boosted.speed - sports.stats.maxSpeed) < 1, `turbo cut-off drops to the stock ceiling (${boosted.speed.toFixed(0)} -> ${sports.stats.maxSpeed})`);
 }
 
 if (fails) { console.log(`\nTURBO: ${fails} checks failed`); process.exit(1); }

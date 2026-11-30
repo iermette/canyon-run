@@ -67,7 +67,7 @@ npm run dev        # or simply: node server.js
 node server.js --host local        # non-interactive: localhost only
 node server.js --host eno1         # or an interface name, an IPv4, or "all"
 HOST=192.168.1.42 node server.js   # or via the HOST environment variable
-# then open http://localhost:8080  (PORT=3000 npm run dev to change port)
+# then open http://localhost:8123  (PORT=3000 npm run dev to change port)
 ```
 
 Alternative with any static server you already have: `npx serve .`
@@ -79,8 +79,8 @@ The included `server.js` serves the game **and** hosts one shared room on the
 same port. To play with friends:
 
 1. Start the server as usual (`./launch.sh` or `node server.js`) — at startup pick the interface to bind (Enter = last choice, or all interfaces).
-2. Share your address: `http://localhost:8080` works for you; players on the
-   same network use your LAN IP, e.g. `http://192.168.1.42:8080`
+2. Share your address: `http://localhost:8123` works for you; players on the
+   same network use your LAN IP, e.g. `http://192.168.1.42:8123`
    (the server prints it at startup). The garage screen shows the exact URL
    to share.
 3. Everyone lands in the garage (lobby) with their name and vehicle choice. Press

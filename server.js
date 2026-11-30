@@ -7,7 +7,7 @@ const { Room } = require('./server/room.js');
 const netif = require('./server/netif.js');
 
 const ROOT = __dirname;
-const PORT = Number(process.env.PORT || 8080);
+const PORT = Number(process.env.PORT || 8123);
 
 // ---- bind address -----------------------------------------------------------
 // Explicit request wins: --host <all|local|iface|ipv4>, --iface <name>,

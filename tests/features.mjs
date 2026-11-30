@@ -1,8 +1,9 @@
 // Feature tests (points 1, 2, 5 of the spec): NOS state machine, the drift
-// target, and the vehicle-family partition + roulette. All pure modules —
-// no world, no DOM. Deterministic (rng is injected where it matters).
+// (slip-angle) model, and the vehicle-family partition + roulette. Pure modules
+// — no DOM; the drift test drives a Car against a minimal mock world.
+// Deterministic (rng is injected where it matters).
 import { NOS, NOS_CHARGES, NOS_DURATION } from '../src/nos.js';
-import { driftTarget } from '../src/drift.js';
+import { Car } from '../src/car.js';
 import {
   FAMILY_COUNT, FAMILIES, familyOf, pickFamilyIndex, Roulette,
 } from '../src/families.js';
@@ -38,19 +39,48 @@ function ok(cond, msg) {
   ok(nos.activate() === false, 'no third injection: exhausted is final');
 }
 
-// ---- Drift (point 5): speed + handling decide the slide ----
+// ---- Drift (point 5): the rear breaks loose as a slip angle; the front stays
+//      steerable, the throttle doses the slide, and it re-grips when you lift off.
 {
-  ok(driftTarget({ speed: 200, steer: 0, turnRate: 2.5 }) === 0, 'no steering -> no slide');
-  ok(driftTarget({ speed: 20, steer: 1, turnRate: 2.5 }) === 0, 'too slow -> no slide');
+  const world = { carStart: () => ({ x: 0, y: 0, angle: 0 }) };
+  const lo = VEHICLES.reduce((a, b) => (b.stats.grip < a.stats.grip ? b : a));
+  const hi = VEHICLES.reduce((a, b) => (b.stats.grip > a.stats.grip ? b : a));
 
-  const slow = driftTarget({ speed: 400, steer: 1, turnRate: 1.6 });
-  const quick = driftTarget({ speed: 400, steer: 1, turnRate: 3.3 });
-  ok(slow > 0 && slow <= 1, `fast corner on a weak car slides (${slow.toFixed(2)})`);
-  ok(quick >= 0 && quick < slow, `a sharper car holds more speed (${quick.toFixed(2)} < ${slow.toFixed(2)})`);
+  // Steady-state slip angle (rad) holding `speed` with a given throttle/steer.
+  function steadySlip(vehicle, speed, throttle, steer, steps = 900) {
+    const car = new Car(world, vehicle);
+    car.angle = 0; car.velAngle = 0; car.x = 0; car.y = 0;
+    const dt = 0.016;
+    for (let i = 0; i < steps; i++) { car.update(dt, { throttle, steer }); car.speed = speed; }
+    let slip = car.angle - car.velAngle;
+    while (slip > Math.PI) slip -= 2 * Math.PI;
+    while (slip < -Math.PI) slip += 2 * Math.PI;
+    return Math.abs(slip);
+  }
+  const deg = (r) => (r * 180 / Math.PI).toFixed(1) + '°';
 
-  const noBrake = driftTarget({ speed: 300, steer: 1, turnRate: 1.6, braking: false });
-  const withBrake = driftTarget({ speed: 300, steer: 1, turnRate: 1.6, braking: true });
-  ok(withBrake > noBrake && withBrake <= 1, `handbrake kicks the rear out (${withBrake.toFixed(2)} > ${noBrake.toFixed(2)})`);
+  ok(steadySlip(lo, 200, 1, 0) < 0.02, 'no steering -> no slide');
+  ok(steadySlip(lo, 60, 1, 1) < steadySlip(lo, 200, 1, 1), 'slower -> less slide (low-speed grip ramp)');
+
+  // The grip stat, not the top speed, decides how much the rear lets go.
+  // Reference speed is above the low-grip car's clean->drift threshold (the
+  // threshold tracks A_MAX in car.js), so the low-grip car is genuinely
+  // breaking loose here while the high-grip one still holds.
+  const loSlip = steadySlip(lo, 280, 0, 1);
+  const hiSlip = steadySlip(hi, 280, 0, 1);
+  ok(loSlip > hiSlip, `low-grip slides more than high-grip (${deg(loSlip)} > ${deg(hiSlip)})`);
+
+  // Throttle doses the slide: more power -> more rear break.
+  const coast = steadySlip(lo, 280, 0, 1);
+  const power = steadySlip(lo, 280, 1, 1);
+  ok(power > coast, `throttle doses the slide (power ${deg(power)} > coast ${deg(coast)})`);
+
+  // Re-grip: rear out, then lift off + straighten -> the slip decays (controllable).
+  const car = new Car(world, lo);
+  car.speed = 200; car.angle = 0.3; car.velAngle = 0;
+  for (let i = 0; i < 90; i++) { car.update(0.016, { throttle: 0, steer: 0 }); car.speed = 200; }
+  let s = car.angle - car.velAngle; while (s > Math.PI) s -= 2 * Math.PI; while (s < -Math.PI) s += 2 * Math.PI;
+  ok(Math.abs(s) < 0.15, `re-grips when you lift off (0.3 rad -> ${deg(Math.abs(s))})`);
 }
 
 // ---- Families (point 1): five speed bands, a partition of the catalog ----

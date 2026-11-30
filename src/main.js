@@ -372,7 +372,7 @@ function frame(now) {
       trackLabel, car.vehicle.short, myPositionLabel(), waterWarn, turboState);
     // Speedometer (point 4): needle gauge, top-right, on every screen.
     const gR = Math.min(56, Math.max(42, h * 0.11));
-    drawSpeedometer(ctx, w - gR - 22, gR + 22, gR, car.speed, { maxKmh: 500, label: 'km/h' });
+    drawSpeedometer(ctx, w - gR - 22, gR + 22, gR, car.speed, { maxKmh: 900, label: 'km/h' });
     // Grace countdown: the first car crossed the line; late racers can still cross.
     if (raceEndingUntil > 0) drawGraceOverlay(ctx, w, raceEndingUntil, now);
   }

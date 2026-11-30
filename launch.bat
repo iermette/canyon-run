@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 
-if "%PORT%"=="" set "PORT=8080"
+if "%PORT%"=="" set "PORT=8123"
 set "URL=http://localhost:%PORT%"
 
 if /i "%~1"=="stop" goto :stop

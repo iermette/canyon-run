@@ -2,12 +2,28 @@ import { clamp } from './utils.js';
 import { VEHICLES } from './vehicles.js';
 import { TURBO_MAX_MULT, TURBO_ACCEL_MULT } from './turbo.js';
 import { KNOCK_TAU } from './bump.js';
-import { NOS, NOS_ACCEL_MULT, NOS_CAP_MULT, NOS_STEER_MULT } from './nos.js';
-import { driftTarget } from './drift.js';
+import { NOS, NOS_ACCEL_MULT, NOS_STEER_MULT } from './nos.js';
+
 
 const DRAG = 1.4;           // proportional drag, per second
 const ROLL_FRICTION = 70;   // rolling resistance with no input, units/s^2
-const GRIP_SPEED = 140;     // steering starts biting at this speed
+const GRIP_SPEED = 140;     // steering starts biting at this speed (low-speed ramp)
+// ---- slip-angle drift (point 5) ----
+// The car keeps steering its FRONT — the heading is always controllable, there
+// is no "steering loss". The slide is the REAR breaking loose: the velocity
+// direction (velAngle) lags the heading. Clean turning first — the velocity
+// follows the nose while the turn's lateral force is below the car's grip —
+// then, when a sustained fast turn pushes the centrifugal force past that grip,
+// the rear breaks loose and the slip angle grows with the excess. Throttle
+// lowers the grip (more power, more slide); lifting off restores it and the
+// car re-grips. A low-grip car hits the limit sooner and slides wide.
+const ALIGN_BASE = 8;       // snap-back rate (1/s) at full grip
+const GRIP_HOLD  = 200;     // above this speed the car starts to lose lateral grip
+const A_MAX      = 300;     // lateral-grip limit (u/s²) for a full-grip car —
+                            // set so a mid-grip car turns clean (front wheels) up to
+                            // ~80% of its top speed, then the rear breaks on flat-out turns
+const MAX_SLIP   = 0.35;    // slip angle (rad) per unit of excess lateral force
+export { GRIP_SPEED, ALIGN_BASE, GRIP_HOLD, A_MAX, MAX_SLIP };
 
 export class Car {
   constructor(world, vehicle = VEHICLES[0]) {
@@ -15,7 +31,8 @@ export class Car {
     this.vehicle = vehicle;
     this.nos = new NOS();       // two charges per race (point 2)
     this.drift = 0;             // 0..1 current slide amount (point 5)
-    this.latV = 0;              // outward lateral slide velocity, u/s
+    this.velAngle = 0;          // velocity direction — where the car actually moves
+    this.slip = 0;              // slip angle — the rear's break-loose (rad)
     this.braking = false;       // brake applied (rear lights) — point 6
     this.turnLeft = false;      // left turn signal held (X) — point 3
     this.turnRight = false;     // right turn signal held (V) — point 3
@@ -37,7 +54,8 @@ export class Car {
     this.knockX = 0;  // shove from a car bump (see bump.js), decays in update
     this.knockY = 0;
     this.drift = 0;
-    this.latV = 0;
+    this.slip = 0;
+    this.velAngle = start.angle; // velocity starts aligned with the heading
     this.braking = false;
     this.turnLeft = false;
     this.turnRight = false;
@@ -74,36 +92,55 @@ export class Car {
 
     this.speed -= this.speed * DRAG * dt; // drag always opposes motion
 
-    // ---- ceiling: NOS > turbo > stock (hard while boosting, ease on cut-off) ----
-    const cap = nos ? s.maxSpeed * NOS_CAP_MULT : turbo ? s.maxSpeed * TURBO_MAX_MULT : s.maxSpeed;
-    if (this.speed > cap) {
-      if (nos || turbo) this.speed = cap; // boost holds its ceiling, never overshoots
-      else this.speed += (cap - this.speed) * Math.min(1, 3 * dt); // soft ease back
-    } else {
-      this.speed = clamp(this.speed, s.reverseMax, cap);
-    }
+    // ---- ceiling: NOS > turbo > stock (hard clamp — never overshoots) ----
+    // The stock top is the car's ceiling (rebalanced to the old NOS level), so
+    // it must hard-hold: a soft ease would let the strong launch settle the car
+    // above the cap (the drag equilibrium sits over it). Boost caps hard-hold
+    // too. The NOS cut-off is a deliberate drop to the stock ceiling.
+    const cap = nos ? s.nosCap : turbo ? s.maxSpeed * TURBO_MAX_MULT : s.maxSpeed;
+    if (this.speed > cap) this.speed = cap;
+    else this.speed = clamp(this.speed, s.reverseMax, cap);
 
-    // ---- drift / slide when the corner is entered too fast (point 5) ----
-    const target = driftTarget({ speed: this.speed, steer: drive.steer, turnRate: s.turnRate, braking });
-    this.drift += (target - this.drift) * Math.min(1, 6 * dt);
-    if (this.drift < 0.001) this.drift = 0;
-    // outward lateral slide builds while drifting and decays when it stops
-    const slide = this.drift * Math.abs(this.speed) * 0.5 * (drive.steer >= 0 ? -1 : 1);
-    this.latV += (slide - this.latV) * Math.min(1, 5 * dt);
-    if (Math.abs(this.latV) < 0.4) this.latV = 0;
-
-    // ---- steering: understeers while sliding, nearly locked under NOS ----
+    // ---- steering: the front is always controllable (point 5) ----
+    // The heading rotates with the wheel. There is no "steering loss" — the
+    // slide is the rear breaking loose (velAngle lagging the heading), not a
+    // loss of front authority. The low-speed ramp makes steering bite as the
+    // car picks up speed; NOS still locks the wheel for a straight boost line.
     const grip = clamp(Math.abs(this.speed) / GRIP_SPEED, 0, 1) * (this.speed < 0 ? -1 : 1);
-    const steerEff = (1 - 0.5 * this.drift) * (nos ? NOS_STEER_MULT : 1);
-    this.angle += drive.steer * s.turnRate * grip * steerEff * dt;
+    this.angle += drive.steer * s.turnRate * grip * (nos ? NOS_STEER_MULT : 1) * dt;
 
-    // ---- knockback decay + integrate (heading + lateral slide) ----
+    // ---- drift: clean turning first, then the centrifugal force breaks the rear ----
+    // The lateral force the turn demands (speed × steering rate) is compared to
+    // the car's lateral grip. Below the grip, the velocity follows the nose —
+    // normal turning, no slide. Above it — the centrifugal force of a sustained,
+    // fast turn — the rear breaks loose and the slip angle grows with the excess.
+    // Three things the player can feel and manage:
+    //   · the car's grip      — a low-grip car hits the limit sooner (slides wide)
+    //   · the throttle        — more power lowers the grip (more slide)
+    //   · the speed           — the faster you go, the more force the turn demands
+    // Lift off and the grip is restored — the car re-grips and straightens.
+    const throttle = Math.max(0, drive.throttle || 0);
+    const steerRate = Math.abs(drive.steer) * s.turnRate * Math.abs(grip);
+    const aDemand = Math.abs(this.speed) * steerRate;                       // u/s² — centrifugal force
+    const aAvail = A_MAX * (s.grip || 0.7) * (1 - 0.4 * throttle);          // u/s² — lateral grip
+    const excess = Math.min(3, Math.max(0, (aDemand - aAvail) / aAvail));  // 0 = clean, >0 = drifting
+    const targetSlip = excess * MAX_SLIP * (drive.steer >= 0 ? 1 : -1);
+    const alignRate = ALIGN_BASE * (s.grip || 0.7) * clamp(GRIP_HOLD / Math.max(this.speed, 1), 0, 1);
+    // The slip angle is a state variable: it eases toward the target. In clean
+    // turning the target is 0, so the velocity tracks the nose exactly — no slide.
+    // In drift the target is the excess-based slip, so the rear breaks out.
+    this.slip += (targetSlip - this.slip) * Math.min(1, alignRate * dt);
+    this.velAngle = this.angle - this.slip;
+    // slide amount for the painter / HUD (0..1), from the slip angle itself
+    this.drift = Math.min(1, Math.abs(this.slip) / 0.5);
+    if (this.drift < 0.001) this.drift = 0;
+
+    // ---- knockback decay + integrate (move along the velocity direction) ----
     const decay = Math.exp(-dt / KNOCK_TAU); // the shove fades out quickly
     this.knockX *= decay;
     this.knockY *= decay;
-    const lat = this.latV || 0;
-    this.x += (this.dirX * this.speed + this.knockX - Math.sin(this.angle) * lat) * dt;
-    this.y += (this.dirY * this.speed + this.knockY + Math.cos(this.angle) * lat) * dt;
+    this.x += (Math.cos(this.velAngle) * this.speed + this.knockX) * dt;
+    this.y += (Math.sin(this.velAngle) * this.speed + this.knockY) * dt;
 
     // ---- timers + light state for the painter ----
     this.nos.update(dt);

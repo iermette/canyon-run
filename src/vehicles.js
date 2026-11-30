@@ -1,5 +1,6 @@
 import { roundRectPath } from './utils.js';
 import { CARS } from './vehicleData.js';
+import { carSprite, loadCarSprite, SPRITE_BODY_PX, SPRITE_W, SPRITE_H } from './carSprites.js';
 
 // Vehicle catalog — every car is drawn top-down in local coordinates, centered
 // on (0,0) with the nose pointing +x. Sizes stay comparable to the old set
@@ -248,10 +249,34 @@ function buildVehicle(c, i) {
   const L = p.len, W = p.wid;
   const half = L / 2;
 
-  const maxSpeed = Math.round(180 + Ntop[i] * 260);            // 180..440 u/s
-  const accel    = Math.round(560 - Na[i] * 320);               // 560..240 (a: fast→slow)
-  const brake    = Math.round(380 + Ncls[i] * 200);             // 380..580
-  const turnRate = +(1.6 + Nhd[i] * 1.7).toFixed(2);            // 1.6..3.3 rad/s
+  // Speed band: the whole catalog is fast enough that corners genuinely
+  // demand braking. Rebalanced so the stock (no-boost) top is the car's
+  // ceiling `maxSpeed` (now the old NOS level); `nosCap` is the NOS ceiling
+  // on top. The old ceiling (240..560) and launch (240..560) are still
+  // derived from the data-sheet stats, so the car-to-car spread is preserved.
+  //
+  // Cornering is a slip-angle model in car.js: the rear breaks loose as the
+  // velocity lags the heading, and the slide is dosed by the throttle. The
+  // GRIP stat, not the top speed, decides how much the rear lets go:
+  //   turnRate — steering authority (rad/s); a little spread by grip so a
+  //              low-grip car also has less yaw to work with.
+  //   grip     — lateral grip (0.4..1): a high-grip car snaps the rear back
+  //              fast (less slide); a low-grip one slides wide and must brake
+  //              harder for tight bends.
+  // Calibrated against the track's real radius spread (17% of length is R<400,
+  // tightest ~320): the grip stat is the deciding factor, and every car's
+  // stats matter in the corners.
+  const refCeil   = Math.round(240 + Ntop[i] * 320);            // 240..560 (old boost ceiling)
+  const baseAccel = Math.round(560 - Na[i] * 320);              // 240..560 (old launch)
+  const oldStock  = Math.round(Math.min(baseAccel / 1.4, refCeil)); // old drag-limited top
+  const oldNos    = Math.round(refCeil * 1.48);                 // old NOS top
+  const topSpeed  = oldNos;                                     // NEW stock top = old NOS level
+  const maxSpeed  = topSpeed;                                   // stock ceiling = the new stock top
+  const nosCap    = topSpeed + (oldNos - oldStock);             // NEW NOS top = +old increment
+  const accel     = Math.round(1.4 * topSpeed * (1 + 0.6 * (1 - Na[i]))); // launch to reach topSpeed
+  const brake     = Math.round(380 + Ncls[i] * 200);            // 380..580
+  const turnRate = +(0.48 + 0.14 * Nhd[i]).toFixed(3);          // 0.48..0.62 rad/s (low-grip turns less)
+  const grip     = +(0.40 + 0.60 * Nhd[i]).toFixed(3);          // 0.40..1.00 lateral grip (rear snap-back)
   const reverseMax = -Math.round(95 + Ntop[i] * 55);            // -95..-150
 
   // Colliders: long vehicles (muscle, wagon, sv) get nose + tail circles.
@@ -282,10 +307,32 @@ function buildVehicle(c, i) {
     body: c.body,
     roof: c.roof,
     stripe: c.stripe,
-    stats: { maxSpeed, accel, brake, turnRate, reverseMax },
+    grip: c.handle,                                             // raw grip 1..10 (garage display)
+    stats: { maxSpeed, accel, brake, turnRate, grip, topSpeed, nosCap, reverseMax },
     colliders,
     wheelPts,
-    draw: (ctx, state, now) => drawCar(ctx, { arch: c.arch, body: c.body, roof: c.roof, stripe: c.stripe }, state, now),
+    draw: (ctx, state = {}, now = 0) => {
+      const spr = carSprite(c.id);
+      if (spr) {
+        // shadow (same offset as the painter), procedural wheels under the body,
+        // then the baked body sprite scaled so its SPRITE_BODY_PX long axis maps
+        // to this vehicle's len, and the light overlays on top.
+        ctx.fillStyle = 'rgba(8,10,14,0.32)';
+        roundRectPath(ctx, -L / 2 + 3, -W / 2 + 4, L, W, r); ctx.fill();
+        paintWheels(ctx, L, W, !!p.tall);
+        const s = L / SPRITE_BODY_PX;
+        ctx.save();
+        ctx.scale(s, s);
+        ctx.drawImage(spr, -SPRITE_W / 2, -SPRITE_H / 2);
+        ctx.restore();
+        drawLights(ctx, p, state, now);
+      } else {
+        // sprite still loading (or missing) — painter fallback, and kick the
+        // load off so the next frame swaps to the sprite with no visual gap.
+        loadCarSprite(c.id);
+        drawCar(ctx, { arch: c.arch, body: c.body, roof: c.roof, stripe: c.stripe }, state, now);
+      }
+    },
   };
 }
 

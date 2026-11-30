@@ -341,6 +341,11 @@ class Room {
 
     // Everyone back to the menu at once, on the same (new) category.
     for (const q of this.players.values()) this.sendLobbyTo(q);
+    // Re-spin the wheel on every screen to the new family. The lobby above
+    // carries it, but only this message makes applyFamily() reset wheelDone so
+    // each garage goes back to the roulette and spins to the drawn category
+    // (the raced one was eliminated by drawFamily()).
+    this.broadcast({ t: 'family', id: this.family });
   }
 
   // Turn the wheel: eliminate the category that was just raced, then draw a new

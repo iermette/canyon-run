@@ -178,6 +178,9 @@ check(lobbyA.players.length === 3, 'everyone back in the lobby after "next"');
 check(room.seed !== prevSeed, `next round gets a fresh seed (${prevSeed} -> ${room.seed})`);
 check(lobbyA.players.every((p) => p.ready === false), 'ready flags reset for the next round');
 check(lobbyA.family !== prevFamily, `wheel turned to a new category (${prevFamily} -> ${lobbyA.family})`);
+// The client also receives a {t:'family'} message that re-spins the wheel to the new category.
+const famNext = await B.next((m) => m.t === 'family');
+check(famNext.id === lobbyA.family, `client gets the new family to re-spin the wheel (${famNext.id})`);
 
 // ---- ghost cleanup (silent death) ---------------------------------------------------
 // A peer that completes the WS handshake and then goes silent (killed browser):

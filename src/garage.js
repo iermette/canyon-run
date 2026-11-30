@@ -384,6 +384,7 @@ export class Garage {
       const tw = ctx.measureText(this.draftName).width;
       if (blinkOn) ctx.fillRect(bx + 20 + tw + 4, by + 13, 2.5, bh - 26);
     } else if (blinkOn) {
+      ctx.textAlign = 'left';
       ctx.fillStyle = '#ffd23e';
       ctx.fillText('Type your name…', bx + 20, by + bh / 2 + 1);
     }
@@ -407,10 +408,10 @@ export class Garage {
     const v = this.selected;
     const R = Math.min(54, Math.max(40, h * 0.1));
     const cx = w - R - 22, cy = R + 22;
-    // Fixed 0–500 scale (matches the racing HUD); the needle sits at the
+    // Fixed 0–900 scale (matches the racing HUD); the needle sits at the
     // selected car's top speed, so the picker previews how fast it is.
-    const topKmh = v && v.stats && v.stats.maxSpeed ? v.stats.maxSpeed : 0;
-    drawSpeedometer(ctx, cx, cy, R, topKmh, { maxKmh: 500, label: 'km/h' });
+    const topKmh = v && v.stats && v.stats.topSpeed ? v.stats.topSpeed : 0;
+    drawSpeedometer(ctx, cx, cy, R, topKmh, { maxKmh: 900, label: 'km/h' });
   }
 
   // Roulette wheel (point 1): the fairness draw before the picker.
@@ -787,7 +788,7 @@ export class Garage {
       ctx.textAlign = 'right';
       ctx.font = '700 12px system-ui, sans-serif';
       ctx.fillStyle = sel ? '#ffd23e' : 'rgba(159,198,255,0.85)';
-      ctx.fillText(`${v.stats.maxSpeed}`, vx + vw - 34, ry + ROW_H / 2 - 8);
+      ctx.fillText(`${v.stats.topSpeed}`, vx + vw - 34, ry + ROW_H / 2 - 8);
       ctx.font = '500 9px system-ui, sans-serif';
       ctx.fillStyle = 'rgba(232,237,244,0.45)';
       ctx.fillText('u/s', vx + vw - 34, ry + ROW_H / 2 + 9);
@@ -888,7 +889,7 @@ export class Garage {
       ctx.textAlign = 'right';
       ctx.font = '600 10px system-ui, sans-serif';
       ctx.fillStyle = 'rgba(232,237,244,0.6)';
-      const num = BAR_KEYS[k] === 'speed' ? `${v.stats.maxSpeed}` : BAR_KEYS[k] === 'accel' ? `${v.stats.accel}` : `${v.stats.turnRate.toFixed(1)}`;
+      const num = BAR_KEYS[k] === 'speed' ? `${v.stats.topSpeed}` : BAR_KEYS[k] === 'accel' ? `${v.stats.accel}` : `${v.grip}`;
       ctx.fillText(num, barX + barW, by + 2);
     }
     ctx.textBaseline = 'alphabetic';

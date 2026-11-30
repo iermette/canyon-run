@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-PORT="${PORT:-8080}"
+PORT="${PORT:-8123}"
 URL="http://localhost:${PORT}"
 PIDFILE=".server.pid"
 URLFILE=".server.url" # l'URL réelle écrite par le serveur après le choix d'interface
