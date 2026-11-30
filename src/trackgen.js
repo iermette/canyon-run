@@ -18,24 +18,25 @@ export function mulberry32(seed) {
 }
 
 const GEN = {
-  firstStraight: 500,         // clean spawn zone at the start of the track
-  minStep: 100, maxStep: 240, // length of each centerline segment
-  minRadius: 320,             // minimum turn radius (drivable at MAX_SPEED)
-  minGap: 320,                // clearance to looped-back parts (no self-crossing)
-  localArc: 400,              // arc distance that is always "the same road" (see below)
-  targetLength: [7000, 9500], // total track length range
-  minTotal: 5500,             // retry the walk if it ends up shorter than this
+  firstStraight: 500,          // clean spawn zone at the start of the track
+  minStep: 100, maxStep: 240,  // length of each centerline segment
+  minRadius: 320,              // minimum turn radius (drivable at MAX_SPEED)
+  minGap: 600,                 // clearance to looped-back parts (no self-crossing):
+                               // 2x half-width (480) + ~120 clearance
+  localArc: 800,               // arc distance that is always "the same road" (see below)
+  targetLength: [7000, 9500],  // total track length range
+  minTotal: 5500,              // retry the walk if it ends up shorter than this
 };
 
 // Why localArc works: with curvature bounded to radius >= minRadius, two points
 // `d` arc units apart on the path are always at least 2R*sin(d/2R) (with
 // R = minRadius) Euclidean apart — a circular arc is the most folded shape the
-// bound allows. At d = localArc that lower bound is ~374, already beyond
-// minGap: anything closer in arc length is simply the same continuous road
-// section and must never be rejected (on a straight or gentle bend its chord
-// can dip just under minGap without any overlap risk). Anything farther can
-// only come back within minGap after looping almost all the way around
-// (d > ~1675), which is exactly the self-crossing case we want to reject.
+// bound allows. At d = localArc that lower bound is ~607 (2*320*sin(800/640)),
+// already beyond minGap: anything closer in arc length is simply the same
+// continuous road section and must never be rejected (on a straight or gentle
+// bend its chord can dip just under minGap without any overlap risk). Anything
+// farther can only come back within minGap after looping almost all the way
+// around (d > ~1230), which is exactly the self-crossing case we want to reject.
 function clearOfTrack(pts, cum, pArc, p) {
   const g2 = GEN.minGap * GEN.minGap;
   for (let i = 0; i < pts.length; i++) {

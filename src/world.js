@@ -23,10 +23,10 @@ const CLASSIC_WAYPOINTS = [
 // Sections in driving order: open -> tunnel -> bridge -> finish.
 // `from`/`to` are arc-length ranges along the centerline (total ~8147).
 const CLASSIC_SECTIONS = [
-  { name: 'OPEN',   from: 0,    to: 2900, width: 150, color: '#4d525e' },
-  { name: 'TUNNEL', from: 2900, to: 4300, width: 95,  color: '#23262f' },
-  { name: 'BRIDGE', from: 4300, to: 6800, width: 140, color: '#8a7a5c' },
-  { name: 'FINISH', from: 6800, to: Infinity, width: 160, color: '#4d525e' },
+  { name: 'OPEN',   from: 0,    to: 2900, width: 450, color: '#4d525e' },
+  { name: 'TUNNEL', from: 2900, to: 4300, width: 285,  color: '#23262f' },
+  { name: 'BRIDGE', from: 4300, to: 6800, width: 420, color: '#8a7a5c' },
+  { name: 'FINISH', from: 6800, to: Infinity, width: 480, color: '#4d525e' },
 ];
 
 const FINISH_S = 7350;      // arc length of the finish line (classic track)
@@ -416,9 +416,9 @@ function buildClassicWorld(opts) {
   const water = makeWater(chunks);
   const tunnelCenter = pointAt(cl, 3600);
   const trees = [
-    [80, 260, 26, 0], [420, 330, 30, 1], [760, 250, 24, 2], [300, -360, 26, 1],
-    [1500, -260, 28, 0], [2050, -420, 24, 2],
-    [4950, -950, 26, 1], [5900, -1700, 26, 0], [6600, -2050, 26, 2],
+    [80, 340, 26, 0], [420, 330, 30, 1], [760, 250, 24, 2], [300, -360, 26, 1],
+    [1521, -191, 28, 0], [2061, -289, 24, 2],
+    [4950, -950, 26, 1], [5900, -1700, 26, 0], [6606, -1966, 26, 2],
   ];
 
   return {
@@ -454,10 +454,10 @@ function buildGeneratedWorld(seed, opts) {
   const t1 = t0 + total * fracs.tunnelLen;
   const b1 = t1 + total * fracs.bridgeLen;
   const sections = [
-    { name: 'OPEN',   from: 0,    to: t0, width: 150 * f, color: '#4d525e' },
-    { name: 'TUNNEL', from: t0,   to: t1, width: 95 * f,  color: '#23262f' },
-    { name: 'BRIDGE', from: t1,   to: b1, width: 140 * f, color: '#8a7a5c' },
-    { name: 'FINISH', from: b1,   to: Infinity, width: 160 * f, color: '#4d525e' },
+    { name: 'OPEN',   from: 0,    to: t0, width: 450 * f, color: '#4d525e' },
+    { name: 'TUNNEL', from: t0,   to: t1, width: 285 * f,  color: '#23262f' },
+    { name: 'BRIDGE', from: t1,   to: b1, width: 420 * f, color: '#8a7a5c' },
+    { name: 'FINISH', from: b1,   to: Infinity, width: 480 * f, color: '#4d525e' },
   ];
   const chunks = sections.map((sec) => ({ ...sec, pts: chunkPoints(cl, sec.from, sec.to) }));
 

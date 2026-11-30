@@ -35,13 +35,25 @@ export function resolveCarOverlap(car, remotes, now, dt) {
       const p = remotes.sampleAt(c.id, now);
       if (!p) continue; // unknown or stale — nothing to collide with
       const theirs = placedColliders(vehicleById(c.vehicleId), p.x, p.y, p.a);
+      // Axis away from the remote car's center — the ejection direction for
+      // the deeply-stuck case (our center inside one of their circles, where
+      // the per-circle normal can point into the wagon instead of out of it).
+      const centerDx = car.x - p.x, centerDy = car.y - p.y;
+      const centerDist = Math.hypot(centerDx, centerDy) || 1;
+      const centerNx = centerDx / centerDist, centerNy = centerDy / centerDist;
       for (const m of mine) {
         for (const t of theirs) {
           const dx = m.x - t.x, dy = m.y - t.y;
           const dist = Math.hypot(dx, dy);
           const pen = m.r + t.r - dist;
           if (pen <= 0) continue;
-          const nx = dx / (dist || 1), ny = dy / (dist || 1); // normal, pointing away from them
+          let nx = dx / (dist || 1), ny = dy / (dist || 1);
+          // If the contact normal points INTO the remote's body (toward its
+          // center) the contact is inside their bumper — use the away-from-
+          // center axis instead.
+          if (nx * centerNx + ny * centerNy < 0) {
+            nx = centerNx; ny = centerNy;
+          }
           car.x += nx * pen * SOLID_SOFT;
           car.y += ny * pen * SOLID_SOFT;
           // Velocity toward the other car (along this normal) is mostly killed.

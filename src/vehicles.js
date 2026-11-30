@@ -45,7 +45,11 @@ function stripeColor(body) {
 // Geometry in local units (nose +x). `canopy` is the glass band as fractions of
 // length: [frontEdge, rearEdge] measured from the center. Feature flags drive
 // the distinctive bits of each silhouette.
-const ARCH = {
+// CAR_SCALE scales every car by hand (visual size, sprite draw, collision
+// circles, wheel/canopy fractions all derive from len/wid — nothing else
+// hardcodes car sizes), so the nominal values below stay the "original" ones.
+const CAR_SCALE = 2;
+const ARCH_NOMINAL = {
   HY: { len: 46, wid: 23, r: 6,  wing: 1.0, canopy: [0.16, 0.60], splitter: true,  mirrors: true  },
   SC: { len: 44, wid: 22, r: 6,  wing: 0.8, canopy: [0.16, 0.58], splitter: true,  mirrors: true  },
   MU: { len: 48, wid: 22, r: 5,  wing: 0.0, canopy: [0.10, 0.50], hoodScoop: true, mirrors: false },
@@ -57,6 +61,11 @@ const ARCH = {
   WA: { len: 46, wid: 19, r: 5,  wing: 0.0, canopy: [0.24, 0.66], boxy: true,      mirrors: true  },
   SV: { len: 46, wid: 23, r: 6,  wing: 0.0, canopy: [0.26, 0.60], boxy: true, tall: true,  mirrors: true },
 };
+const ARCH = {};
+for (const k of Object.keys(ARCH_NOMINAL)) {
+  const a = ARCH_NOMINAL[k];
+  ARCH[k] = { ...a, len: a.len * CAR_SCALE, wid: a.wid * CAR_SCALE, r: a.r * CAR_SCALE };
+}
 
 // ---- parametric 8-bit painter -------------------------------------------------
 

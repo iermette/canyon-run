@@ -650,7 +650,7 @@ export class Garage {
     c.width = pw; c.height = ph;
     const g = c.getContext('2d');
     g.translate(pw / 2, ph / 2);
-    g.scale(1.02, 1.02);
+    g.scale(0.51, 0.51);
     v.draw(g);
     this.thumbCache.set(v.id, c);
     return c;
@@ -839,12 +839,12 @@ export class Garage {
     const stageH = Math.min(h * 0.44, 190);
     const cy = y + pad + 20 + stageH / 2;
     const pop = this.reduceMotion ? 1 : easeOut(this.previewT);
-    const scale = Math.min(stageH / 34, (w - 40) / 60) * (0.9 + 0.1 * pop);
+    const scale = Math.min(stageH / 68, (w - 40) / 120) * (0.9 + 0.1 * pop);
     ctx.save();
     ctx.globalAlpha = this.reduceMotion ? 1 : 0.25 + 0.75 * pop;
     // soft floor glow
     ctx.beginPath();
-    ctx.ellipse(cx, cy + 16 * scale, 40 * scale, 12 * scale, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy + 32 * scale, 80 * scale, 24 * scale, 0, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(0,0,0,0.35)';
     ctx.fill();
     ctx.translate(cx, cy);

@@ -4,6 +4,7 @@
 import { createWorld, pointAt } from '../src/world.js';
 import { Car } from '../src/car.js';
 import { getHitObstacle, isOffTrack } from '../src/collision.js';
+import { circleVsCircle, circleVsBox } from '../src/utils.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -20,18 +21,38 @@ function drive(seed, maxTime = 150) {
     // Pursuit target: a point ahead on the centerline...
     let tp = pointAt(world.cl, Math.min(info.s + 260, world.finishS - 5));
 
-    // ...pushed away by obstacles that are close and in front of us.
-    let ax = 0, ay = 0;
+    // ...shifted toward the free side of the nearest obstacle dead ahead —
+    // the road is wide enough to pass on the far side, so aim there instead
+    // of sliding along the rock's edge.
+    const carR = Math.max(...car.colliders().map((c) => c.r));
+    let bestD = Infinity, bestOb = null;
     for (const ob of world.obstacles) {
-      const dx = ob.x - car.x, dy = ob.y - car.y;
+      const ox = ob.shape === 'circle' ? ob.x : ob.cx;
+      const oy = ob.shape === 'circle' ? ob.y : ob.cy;
+      const dx = ox - car.x, dy = oy - car.y;
       const d = Math.hypot(dx, dy);
-      if (d < 170 && d > 0.001 && (dx * car.dirX + dy * car.dirY) / d > 0.2) {
-        const wgt = (170 - d) / 170;
-        ax -= (dx / d) * wgt; ay -= (dy / d) * wgt;
+      if (d < 260 && d > 0.001 && (dx * car.dirX + dy * car.dirY) / d > 0.1) {
+        if (d < bestD) { bestD = d; bestOb = { ob, dx, dy, d }; }
       }
     }
-    const alen = Math.hypot(ax, ay);
-    if (alen > 0.05) { tp.x += (ax / alen) * 95; tp.y += (ay / alen) * 95; }
+    if (bestOb) {
+      const { ob, dx, dy, d } = bestOb;
+      // Lateral offset of the obstacle relative to the car's heading
+      // (screen coords: heading angle a, perpendicular (-sin a, cos a)).
+      const perpX = -Math.sin(car.angle), perpY = Math.cos(car.angle);
+      const obstacleLateral = dx * perpX + dy * perpY;
+      const halfW = info.section.width / 2 - carR - 10;
+      const targetLateral = -Math.sign(obstacleLateral || 1) * halfW;
+      // Shift the target point laterally along the car's heading.
+      const tpAhead = Math.min(info.s + 120, world.finishS - 5);
+      const tpBase = pointAt(world.cl, tpAhead);
+      const tpPerp = { x: -Math.sin(tpBase.angle), y: Math.cos(tpBase.angle) };
+      tp = {
+        x: tpBase.x + tpPerp.x * targetLateral,
+        y: tpBase.y + tpPerp.y * targetLateral,
+        angle: tpBase.angle,
+      };
+    }
 
     let da = Math.atan2(tp.y - car.y, tp.x - car.x) - car.angle;
     while (da > Math.PI) da -= 2 * Math.PI;
@@ -42,7 +63,20 @@ function drive(seed, maxTime = 150) {
 
     if (getHitObstacle(car, world.obstacles)) {
       crashes++;
-      const rp = pointAt(world.cl, Math.min(info.s + 40, world.finishS - 5)); // respawn ahead
+      // Respawn on the centerline ahead of the crash. If that spot would land
+      // inside an obstacle hitbox, skip further ahead — a centerline respawn
+      // must never immediately re-crash into the obstacle just hit.
+      const carR = Math.max(...car.colliders().map((c) => c.r));
+      let rs = Math.min(info.s + 40, world.finishS - 5);
+      let rp = pointAt(world.cl, rs);
+      for (let i = 0; i < 6; i++) {
+        const hit = world.obstacles.some((ob) => ob.shape === 'circle'
+          ? circleVsCircle(ob.x, ob.y, ob.r, rp.x, rp.y, carR)
+          : circleVsBox(ob.cx, ob.cy, ob.hx, ob.hy, ob.angle, rp.x, rp.y, carR));
+        if (!hit) break;
+        rs = Math.min(rs + 60, world.finishS - 5);
+        rp = pointAt(world.cl, rs);
+      }
       car.x = rp.x; car.y = rp.y; car.angle = rp.angle; car.speed = 120;
     }
 

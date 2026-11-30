@@ -210,15 +210,16 @@ class Room {
     const ids = [...this.players.keys()];
     if (ids.length === 0) return;
 
-    // Starting grid behind the start line: up to 5 columns, rows of 65 units.
+    // Starting grid behind the start line: up to 5 columns, rows of 115 units
+    // (doubled cars).
     const cols = Math.min(5, ids.length);
     const rows = Math.ceil(ids.length / cols);
-    const startLineS = 48 + (rows - 1) * 65; // keeps the back row at s >= 8
+    const startLineS = 90 + (rows - 1) * 115; // keeps the back row at s >= 9
     this.slots.clear();
     ids.forEach((id, i) => {
       const col = i % cols;
       const row = (i / cols) | 0;
-      this.slots.set(id, { s: startLineS - 40 - row * 65, off: (col - (cols - 1) / 2) * 46 });
+      this.slots.set(id, { s: startLineS - 80 - row * 115, off: (col - (cols - 1) / 2) * 64 });
     });
 
     for (const p of this.players.values()) p.ready = true; // implicit ready
