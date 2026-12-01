@@ -42,6 +42,41 @@ function downscale(img, target) {
   return src;
 }
 
+// Generated ground tiles have mismatched edges: tiled as a repeating pattern
+// they show hard seams. Cross-fade each edge into its mirrored opposite edge
+// over a 25% band so left≈right and top≈bottom at the borders — adjacent tiles
+// then meet with a smooth, seamless transition (organic textures tolerate
+// this; no asset re-generation needed). Run once at bake time, per tile.
+function makeSeamless(img) {
+  const canvas = asCanvas(img);
+  const t = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+  const id = t.getImageData(0, 0, w, h);
+  const d = id.data;
+  const band = Math.max(8, (Math.min(w, h) / 4) | 0);
+  const smooth = (i) => { const x = i / band; return x * x * (3 - 2 * x); };
+  const blend = (x, y, mx, my, a) => {
+    const i = (y * w + x) * 4, j = (my * w + mx) * 4;
+    for (let c = 0; c < 3; c++) d[i + c] = Math.round(d[i + c] * a + d[j + c] * (1 - a));
+  };
+  for (let y = 0; y < h; y++) {
+    for (let i = 0; i < band; i++) {
+      const a = smooth(i);
+      blend(i, y, w - 1 - i, y, a);   // left edge  <- right edge
+      blend(w - 1 - i, y, i, y, a);   // right edge <- left edge
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    for (let i = 0; i < band; i++) {
+      const a = smooth(i);
+      blend(x, i, x, h - 1 - i, a);   // top edge    <- bottom edge
+      blend(x, h - 1 - i, x, i, a);   // bottom edge <- top edge
+    }
+  }
+  t.putImageData(id, 0, 0);
+  return canvas;
+}
+
 // Some generated road tiles bake a double-yellow center line into the frame.
 // Drawn as a pattern across a 160px-wide road stroke, that baked line lands at
 // arbitrary offsets (not on the road's center), so it reads as a misaligned
@@ -172,14 +207,14 @@ export async function loadTextures(ctx) {
     load('assets/road_tile.png'),
     ...TREE_SOURCES.map(load),
   ]);
-  if (grass) state.grass = ctx.createPattern(downscale(grass, TILE_PX), 'repeat');
+  if (grass) state.grass = ctx.createPattern(makeSeamless(downscale(grass, TILE_PX)), 'repeat');
   if (road) state.road = ctx.createPattern(downscale(road, TILE_PX), 'repeat');
   state.trees = treeImgs.filter(Boolean).map(bakeTree);
 
   // biome tiles + decor
   for (const biome of BIOME_NAMES) {
     const { grass: g, road: r, decors: ds } = await biomeImages(biome);
-    if (g) state.biomeGrass[biome] = ctx.createPattern(downscale(g, TILE_PX), 'repeat');
+    if (g) state.biomeGrass[biome] = ctx.createPattern(makeSeamless(downscale(g, TILE_PX)), 'repeat');
     if (r) {
       const stripped = downscale(r, TILE_PX);
       stripBakedCenterLine(stripped);

@@ -8,6 +8,7 @@ import {
   FAMILY_COUNT, FAMILIES, familyOf, pickFamilyIndex, Roulette,
 } from '../src/families.js';
 import { VEHICLES } from '../src/vehicles.js';
+import { circuitKey, circuitLabel, fmtTime, RecordsStore } from '../src/records.js';
 
 let fails = 0;
 function ok(cond, msg) {
@@ -183,6 +184,50 @@ function ok(cond, msg) {
   ok(pickFamilyIndex(() => 0.999) === 4, 'pickFamilyIndex(0.999) -> 4');
   const mid = pickFamilyIndex(() => 0.5);
   ok(mid >= 0 && mid < FAMILY_COUNT, `pickFamilyIndex(0.5) in range (${mid})`);
+}
+
+// ---- Per-circuit records (shared store, one implementation for solo + mp) ----
+{
+  const base = { seed: 7, length: 10000, biomes: ['foret', 'desert'], density: 0.6, difficulty: 0.4 };
+  ok(circuitKey(null) === 'classic', 'no config -> the classic circuit key');
+  ok(circuitKey(base) === circuitKey({ ...base }), 'same config -> same key');
+  ok(circuitKey({ ...base, seed: 8 }) !== circuitKey(base), 'different seed -> different circuit');
+  ok(circuitKey({ ...base, biomes: ['foret'] }) !== circuitKey(base), 'different biome chain -> different circuit');
+  ok(circuitKey({ ...base, density: 0.9 }) !== circuitKey(base), 'different density -> different circuit');
+  ok(circuitKey({ ...base, difficulty: 0.9 }) !== circuitKey(base), 'different difficulty -> different circuit');
+  ok(typeof circuitLabel(base) === 'string' && circuitLabel(base).includes('7'), 'circuitLabel names the seed');
+  ok(circuitLabel(null) === 'Circuit classique', 'circuitLabel handles the classic track');
+  ok(fmtTime(42.5) === '42.50s' && fmtTime(null) === '—', 'fmtTime formatting');
+
+  const store = new RecordsStore(null); // pure in-memory (the mp server shape)
+  ok(store.get('k1').length === 0, 'fresh store: no records');
+
+  let r = store.record('k1', 'Zoe', 42.5);
+  ok(r.isNew && r.entries.length === 1 && r.entries[0].time === 42.5, 'first finish is a new record');
+  r = store.record('k1', 'bob', 43.1);
+  ok(r.isNew && r.entries.length === 2, 'second pilot adds an entry');
+  r = store.record('k1', 'BOB', 44.0);
+  ok(!r.isNew && r.entries.length === 2 && r.entries.find((e) => e.name.toLowerCase() === 'bob').time === 43.1,
+    'worse time does not replace (names match case-insensitively)');
+  r = store.record('k1', 'Bob', 40.2);
+  ok(r.isNew && store.get('k1')[0].name.toLowerCase() === 'bob' && store.get('k1')[0].time === 40.2,
+    'better time replaces and sorts to the top');
+
+  ok(store.record('k2', 'Zoe', 99).entries.length === 1 && store.get('k1').length === 2,
+    'records are isolated per circuit key');
+
+  ok(store.record('k3', '   ', 10).entries[0].name === 'Pilot', 'blank name falls back to Pilot');
+  const longEntry = store.record('k3', 'x'.repeat(40), 11).entries.find((e) => e.name.startsWith('x'));
+  ok(longEntry && longEntry.name.length === 16, `long names are truncated (${longEntry?.name.length} chars)`);
+
+  // Storage-backed (the solo localStorage shape): data survives a rebuild.
+  const mem = {}; // minimal localStorage stand-in
+  const shim = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); } };
+  const s1 = new RecordsStore(shim, 'test.key');
+  s1.record('kc', 'Ann', 12.3);
+  const s2 = new RecordsStore(shim, 'test.key');
+  ok(s2.get('kc').length === 1 && s2.get('kc')[0].name === 'Ann' && s2.get('kc')[0].time === 12.3,
+    'storage-backed store persists across rebuilds (localStorage shape)');
 }
 
 if (fails) { console.log(`\nFEATURES: ${fails} checks failed`); process.exit(1); }

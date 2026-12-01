@@ -11,6 +11,7 @@
 // Pure view + navigation logic; no world construction.
 import { BIOMES, BIOME_NAMES, BIOME_SHORT, LENGTHS, chainBiomes, difficultyParams, makeConfig, randomConfig } from './circuitgen.js';
 import { roundRectPath } from './utils.js';
+import { fmtTime } from './records.js';
 
 // Field indices.
 const FIELDS = ['biome', 'length', 'seed', 'density', 'difficulty'];
@@ -39,8 +40,17 @@ export class CircuitMenu {
     // `config` and hands it to the server (mp) or creates the world (solo).
     this.config = makeConfig({ seed: (Math.random() * 0x7fffffff) | 0 });
 
+    // Existing records for the displayed circuit (read-only card). Filled by
+    // setRecords() — localStorage in solo, the server store in mp.
+    this.records = null;
+
     // Mouse hit regions, rebuilt on each draw.
     this.hitZones = [];
+  }
+
+  // Records list for the current circuit (entries best-first: {name, time, date}).
+  setRecords(entries) {
+    this.records = Array.isArray(entries) ? entries : null;
   }
 
   // ---- state -------------------------------------------------------------------
@@ -242,8 +252,39 @@ export class CircuitMenu {
       this._drawValue(ctx, FIELDS[i], cardX, y, cardW, fieldH, selected);
     }
 
+    // Records card (read-only, all modes): the existing records for the
+    // configured circuit. The caller keeps it in sync with the config.
+    {
+      const y = cardY + FIELDS.length * (fieldH + gap);
+      ctx.fillStyle = 'rgba(255,255,255,0.035)';
+      roundRectPath(ctx, cardX, y, cardW, fieldH, 10);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#aeb6c6';
+      ctx.font = 'bold 13px "Courier New", monospace';
+      ctx.fillText('RECORDS CIRCUIT', cardX + 18, y + 18);
+      const recs = this.records || [];
+      if (recs.length === 0) {
+        ctx.fillStyle = '#8b93a7';
+        ctx.font = '13px "Courier New", monospace';
+        ctx.fillText('aucun record pour ce circuit — sois le premier !', cardX + 18, y + 46);
+      } else {
+        ctx.fillStyle = '#cfd6e6';
+        ctx.font = '13px "Courier New", monospace';
+        for (let i = 0; i < 2; i++) {
+          const r = recs[i];
+          const extra = recs.length > 2 && i === 1 ? `  (+${recs.length - 2})` : '';
+          ctx.fillText(`${i + 1}. ${fmtTime(r.time)} — ${r.name} · ${r.date}${extra}`, cardX + 18, y + 38 + i * 18);
+        }
+      }
+    }
+
     // Buttons: randomize (solo + decider), back, confirm
-    const btnY = cardY + FIELDS.length * (fieldH + gap) + 14;
+    const btnY = cardY + (FIELDS.length + 1) * (fieldH + gap) + 14;
     if (this.editable) {
       const randBtn = { x: cardX, y: btnY, w: 140, h: 44 };
       ctx.fillStyle = 'rgba(255,255,255,0.06)';

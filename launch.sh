@@ -5,6 +5,7 @@
 # multijoueur (Entrée = dernier choix, ou toutes les interfaces).
 # Usage: ./launch.sh        -> lance (et ouvre le navigateur)
 #        ./launch.sh stop   -> arrête un serveur encore en cours d'exécution
+#        ./launch.sh pid    -> affiche le PID du processus sur le port (8123 par défaut)
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -22,6 +23,21 @@ is_up() {
   return 1
 }
 
+# Affiche le PID du processus qui écoute sur le port 8123 (ou $PORT).
+show_port_pid() {
+  local port="${1:-$PORT}"
+  local pid
+  pid="$(ss -tlnp "sport = :${port}" 2>/dev/null | grep -oP 'pid=\K[0-9]+' | head -n 1 || true)"
+  if [[ -z "$pid" ]]; then
+    pid="$(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | head -n 1 || true)"
+  fi
+  if [[ -n "$pid" ]]; then
+    echo "PID du processus sur le port $port : $pid"
+  else
+    echo "Aucun processus n'écoute sur le port $port."
+  fi
+}
+
 open_browser() {
   local url="$URL"
   if [[ -f "$URLFILE" ]]; then url="$(cat "$URLFILE")"; fi
@@ -31,6 +47,11 @@ open_browser() {
     open "$url" >/dev/null 2>&1 || true
   fi
 }
+
+if [[ "${1:-}" == "pid" ]]; then
+  show_port_pid
+  exit 0
+fi
 
 if [[ "${1:-}" == "stop" ]]; then
   if [[ -f "$PIDFILE" ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
@@ -42,8 +63,11 @@ if [[ "${1:-}" == "stop" ]]; then
     rm -f "$PIDFILE" "$URLFILE"
     echo "Aucun serveur en cours d'exécution."
   fi
+  show_port_pid
   exit 0
 fi
+
+show_port_pid
 
 if is_up; then
   RUNNING_PID="$(cat "$PIDFILE" 2>/dev/null || true)"

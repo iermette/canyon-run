@@ -13,6 +13,8 @@ import { Net } from './net.js';
 import { Remotes } from './remotes.js';
 import { loadTextures } from './textures.js';
 import { drawSpeedometer } from './speedometer.js';
+import { makeConfig } from './circuitgen.js';
+import { RecordsStore, circuitKey, fmtTime } from './records.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -47,6 +49,14 @@ const garage = new Garage();
 garage.shareUrl = location.href.split('#')[0];
 garage.draftName = playerName; // prefill the name screen from ?name=... if present
 const circuitMenu = new CircuitMenu();
+
+// Per-circuit records: solo keeps a browser store (localStorage, survives
+// restarts); mp keeps the in-memory server store (shared across rooms, dies
+// with the process) — the server records every finish, the client displays.
+const soloRecords = new RecordsStore(typeof localStorage !== 'undefined' ? localStorage : null);
+let soloConfig = null;        // config of the circuit being raced (solo)
+let soloNewRecord = false;    // this race set a new record (finish-screen star)
+let soloRecordLogged = false; // one record per race (transition to FINISHED)
 
 function tryConnect() { net.connect(playerName); }
 net.on('connect', () => { mode = 'mp'; wasMp = true; garage.mode = 'mp'; });
@@ -101,11 +111,13 @@ net.on('circuit', (m) => {
   // The decider broadcasts their starting config once so spectators mirror it
   // immediately (they only see live edits afterwards).
   if (m.deciderId === myId) net.send({ t: 'circuitValue', config: circuitMenu.config });
+  refreshCircuitRecords();
 });
 net.on('circuitValue', (m) => {
   if (phase !== 'circuit') return;
   if (!m || m.deciderId === myId) return; // never trust our own echo
   circuitMenu.setConfig(m.config);
+  refreshCircuitRecords(); // the circuit changed under the card: refresh it
 });
 
 net.on('countdown', (m) => {
@@ -165,8 +177,15 @@ net.on('ending', (m) => {
   phase = 'ending'; // the synchronized 3-2-1 (car frozen, waiting for the scoreboard)
 });
 net.on('scoreboard', (m) => {
-  scoreData = { round: m.round, family: m.family, results: m.results, totals: m.totals };
+  scoreData = { round: m.round, family: m.family, results: m.results, totals: m.totals,
+    circuit: m.circuit, records: m.records || [], newRecords: m.newRecords || [] };
   phase = 'scoring'; // the shared scoreboard is up for everyone
+});
+net.on('records', (m) => {
+  // Answer to a 'records' query: the server's (in-memory) records for the
+  // queried config — feeds the circuit menu's card.
+  if (phase !== 'circuit') return;
+  circuitMenu.setRecords(m.entries || []);
 });
 
 // ---- game objects -------------------------------------------------------------
@@ -204,18 +223,27 @@ canvas.addEventListener('click', (e) => {
 });
 
 // Circuit-selection window: entry, actions, andsolo/mp confirmation.
+// Keep the circuit menu's records card in sync with the config being shown:
+// solo reads the localStorage store directly; mp asks the in-memory server store.
+function refreshCircuitRecords() {
+  if (mode === 'mp' && net.connected) net.send({ t: 'records', config: circuitMenu.config });
+  else circuitMenu.setRecords(soloRecords.get(circuitKey(circuitMenu.config)));
+}
 function openCircuitMenuSolo() {
   phase = 'circuit';
   circuitMenu.setMode('solo');
   circuitMenu.setDecider(true, 0);
+  refreshCircuitRecords();
 }
 function openCircuitMenuMp() {
   phase = 'circuit';
   circuitMenu.setMode('mp');
   circuitMenu.setDecider(false, 0); // until the server broadcasts the real decider
+  refreshCircuitRecords();
 }
 function confirmCircuitSolo() {
   const config = circuitMenu.config;
+  soloConfig = config; // the circuit this race's record will key off
   switchWorld(createWorld(config.seed, { config }));
   startRace();
 }
@@ -231,15 +259,19 @@ function dispatchCircuitAction(action) {
   }
   if (action === 'randomize') {
     circuitMenu.randomize();
+    refreshCircuitRecords();
     if (mode === 'mp' && circuitMenu.editable) net.send({ t: 'circuitValue', config: circuitMenu.config });
     return;
   }
   if (action === 'edited') {
+    refreshCircuitRecords();
     if (mode === 'mp' && circuitMenu.editable) net.send({ t: 'circuitValue', config: circuitMenu.config });
   }
 }
 
 function startRace() {
+  soloNewRecord = false;
+  soloRecordLogged = false;
   car.setVehicle(garage.selected);
   car.resetNOS(); // fresh NOS packs each race (point 2)
   phase = 'countdown';
@@ -380,6 +412,13 @@ function frame(now) {
         finishSent = true;
         net.send({ t: 'finish', time: gameState.time });
       }
+    } else if (gameState.state === State.FINISHED && !soloRecordLogged) {
+      // Per-circuit record, solo: the moment the line is crossed, log the time
+      // to the browser store (once per race). In mp the server does the same
+      // on its side (room.js) — the client only displays the shared scoreboard.
+      soloRecordLogged = true;
+      const rec = soloRecords.record(circuitKey(soloConfig), garage.name || 'Pilot', gameState.time);
+      soloNewRecord = rec.isNew;
     }
 
     // R/Space after finishing -> back to the garage. In mp the server already
@@ -390,8 +429,8 @@ function frame(now) {
 
     // N/C: solo only — in mp the track is shared and server-assigned.
     if (mode !== 'mp') {
-      if (input.wasPressed('KeyN')) switchWorld(createWorld());
-      else if (input.wasPressed('KeyT')) switchWorld(createWorld(0));
+      if (input.wasPressed('KeyN')) { switchWorld(createWorld()); soloConfig = makeConfig({ seed: world.seed }); }
+      else if (input.wasPressed('KeyT')) { switchWorld(createWorld(0)); soloConfig = null; } // classic
     }
 
     // G: back to the garage. In mp this abandons the race for me only.
@@ -445,6 +484,11 @@ function frame(now) {
     drawSpeedometer(ctx, w - gR - 22, gR + 22, gR, car.speed, { maxKmh: 900, label: 'km/h' });
     // Grace countdown: the first car crossed the line; late racers can still cross.
     if (raceEndingUntil > 0) drawGraceOverlay(ctx, w, raceEndingUntil, now);
+    // Solo finish: the circuit's records (localStorage) with a new-record star.
+    // In mp the equivalent lives on the shared scoreboard.
+    if (mode !== 'mp' && gameState.state === State.FINISHED) {
+      drawSoloRecords(ctx, w, h, soloRecords.get(circuitKey(soloConfig)), soloNewRecord);
+    }
   }
 
   requestAnimationFrame(frame);
@@ -503,6 +547,19 @@ function drawScoreboard(ctx, w, h, data, meId) {
   ctx.fillStyle = '#8b93a7';
   ctx.font = '14px "Courier New", monospace';
   ctx.fillText('trié par ordre d\'arrivée · statistiques cumulées', w / 2, 76);
+
+  // Per-circuit records (the server's in-memory store, shared across rooms):
+  // one line under the title, records set during THIS round starred.
+  const recs = data.records || [];
+  if (recs.length > 0) {
+    const newNames = new Set((data.newRecords || []).map((n) => String(n.name).toLowerCase()));
+    const parts = recs.slice(0, 3).map((r, i) =>
+      `${i + 1}. ${r.name || '?'}${newNames.has(String(r.name).toLowerCase()) ? ' ★' : ''} ${fmtTime(r.time)}`);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffd23e';
+    ctx.font = 'bold 13px "Courier New", monospace';
+    ctx.fillText(`RECORDS CIRCUIT — ${parts.join('   ')}${recs.length > 3 ? ' …' : ''}`, w / 2, 98);
+  }
 
   const rows = data.results || [];
   const top = 112;
@@ -565,6 +622,39 @@ function drawScoreboard(ctx, w, h, data, meId) {
   ctx.fillStyle = '#8b93a7';
   ctx.font = '12px "Courier New", monospace';
   ctx.fillText('clique (ou Entrée) — la roue retire une catégorie', w / 2, by + bh + 20);
+  ctx.restore();
+}
+
+// Solo finish screen: the records for the circuit just raced (browser store),
+// best first, the new one starred. Sits under the FINISHED banner.
+function drawSoloRecords(ctx, w, h, recs, isNew) {
+  const baseY = h * 0.3 + 84;
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  let y = baseY;
+  if (isNew) {
+    ctx.font = '800 26px system-ui, sans-serif';
+    ctx.lineWidth = 6;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+    ctx.strokeText('★ NOUVEAU RECORD !', w / 2, y);
+    ctx.fillStyle = '#ffd23e';
+    ctx.fillText('★ NOUVEAU RECORD !', w / 2, y);
+    y += 34;
+  }
+  ctx.font = '600 15px system-ui, sans-serif';
+  if (recs.length === 0) {
+    ctx.fillStyle = '#8fa3bf';
+    ctx.fillText('Aucun record pour ce circuit — c\'est fait maintenant.', w / 2, y);
+  } else {
+    for (let i = 0; i < Math.min(3, recs.length); i++) {
+      const r = recs[i];
+      const star = isNew && i === 0 ? ' ★' : '';
+      ctx.fillStyle = i === 0 ? '#ffd23e' : '#cfd6e6';
+      ctx.fillText(`${i + 1}. ${fmtTime(r.time)} — ${r.name} · ${r.date}${star}`, w / 2, y + i * 20);
+    }
+  }
   ctx.restore();
 }
 

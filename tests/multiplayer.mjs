@@ -128,6 +128,16 @@ check(cd.every((m) => Math.abs(m.widthFactor - room.widthFactor) < 1e-9), 'all c
 const s = cd[0].slots.map((x) => x.s).sort((a, b) => a - b);
 check(s.every((v) => v >= 5 && v <= cd[0].startLineS), `grid sits behind the start line (s=${s.join(',')} line=${cd[0].startLineS})`);
 
+// ---- per-circuit records: the in-memory server store --------------------------
+// Keyed by the full circuit config, shared across rooms, reset on restart.
+// The decider just finalized the round's config (the countdown is out), so the
+// query below hits the exact circuit this race will be run on: empty for now.
+A.clear();
+A.send({ t: 'records', config: room.circuitConfig });
+const recEmpty = await A.next((m) => m.t === 'records');
+check(Array.isArray(recEmpty.entries) && recEmpty.entries.length === 0, 'records for the round\'s circuit start empty (in-memory store)');
+A.clear();
+
 // The countdown must last ~COUNTDOWN_MS before 'go' — that is the sync point.
 const tGo = Date.now();
 await Promise.all([A.next((m) => m.t === 'go', COUNTDOWN_MS + 4000), B.next((m) => m.t === 'go'), C.next((m) => m.t === 'go')]);
@@ -159,6 +169,14 @@ check(finB.time === 42.5 && finB.order === 1 && finB.points === 10, `1st finish 
 const endingMsg = await A.next((m) => m.t === 'raceEnding');
 check(endingMsg.graceUntil > Date.now(), 'first finish starts the grace period (raceEnding)');
 
+// Zoe just crossed the line: the server recorded her lap in the shared store.
+A.clear();
+A.send({ t: 'records', config: room.circuitConfig });
+const recMid = await A.next((m) => m.t === 'records');
+check(recMid.entries.length === 1 && recMid.entries[0].name === 'Zoe' && recMid.entries[0].time === 42.5,
+  `mid-round record stored server-side (${recMid.entries[0]?.name} @ ${recMid.entries[0]?.time}s)`);
+A.clear();
+
 B.send({ t: 'finish', time: 43.1 });
 C.send({ t: 'quit' }); // Carol abandons instead of finishing
 // Everyone done -> the synchronized 3-2-1 starts immediately (no waiting).
@@ -172,6 +190,10 @@ const byId = Object.fromEntries(board.results.map((r) => [r.id, r]));
 check(byId[A.id].order === 1 && byId[B.id].order === 2, 'scoreboard sorted by finish order');
 check(byId[C.id].dnf === true, 'abandoning racer marked DNF');
 check(board.totals[A.id].points >= 10 && board.totals[A.id].wins === 1, 'cumulative totals updated for the winner');
+// The scoreboard also carries this circuit's records (both finishers; Carol is DNF).
+check((board.records || []).length === 2, `scoreboard carries this circuit's records (${board.records?.length} entries)`);
+const newNames = (board.newRecords || []).map((n) => n.name).sort();
+check(newNames.includes('Zoe') && newNames.includes('Bob'), `scoreboard stars the round's record setters (${newNames.join(', ')})`);
 // B sees the SAME shared scoreboard.
 const boardB = await B.next((m) => m.t === 'scoreboard');
 check(JSON.stringify(boardB.results) === JSON.stringify(board.results), 'B sees the same shared scoreboard');
@@ -179,6 +201,7 @@ check(JSON.stringify(boardB.results) === JSON.stringify(board.results), 'B sees 
 // ---- "next": everyone back to the menu, wheel removes a category ---------------
 const prevFamily = room.family;
 const prevSeed = room.seed;
+const roundConfig = room.circuitConfig; // this round's circuit — its records must survive 'next'
 A.send({ t: 'next' });
 const lobbyA = await B.next((m) => m.t === 'lobby' && m.phase === 'lobby');
 check(lobbyA.players.length === 3, 'everyone back in the lobby after "next"');
@@ -188,6 +211,16 @@ check(lobbyA.family !== prevFamily, `wheel turned to a new category (${prevFamil
 // The client also receives a {t:'family'} message that re-spins the wheel to the new category.
 const famNext = await B.next((m) => m.t === 'family');
 check(famNext.id === lobbyA.family, `client gets the new family to re-spin the wheel (${famNext.id})`);
+// Records live per circuit config: after 'next' (fresh config) the previous
+// circuit's records are still there, untouched.
+A.clear();
+A.send({ t: 'records', config: roundConfig });
+const recOld = await A.next((m) => m.t === 'records');
+check(recOld.entries.length === 2
+  && recOld.entries.some((e) => e.name === 'Zoe' && e.time === 42.5)
+  && recOld.entries.some((e) => e.name === 'Bob' && e.time === 43.1),
+  'records persist per-circuit after the round (in-memory store, shared)');
+A.clear();
 
 // ---- ghost cleanup (silent death) ---------------------------------------------------
 // A peer that completes the WS handshake and then goes silent (killed browser):

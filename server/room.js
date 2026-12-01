@@ -25,6 +25,8 @@
 // — loaded via require(esm) (Node >= 22) so server-side fallbacks and client-side
 // menu math stay in sync by construction.
 const circuitgen = require('../src/circuitgen.js');
+const { circuitKey } = require('../src/records.js');
+const { sharedRecords } = require('./records.js');
 
 const PLAYER_COLORS = [
   '#ff5a4e', '#ffd23e', '#7dff8a', '#3dd6f5', '#b07aff',
@@ -54,6 +56,11 @@ class Room {
     this.circuitDeadline = 0; // ms timestamp, 0 = window closed
     this.circuitTimer = null;
     this.circuitConfig = null; // validated/random config for the round
+    // Per-circuit records: the in-memory store shared by every room in the
+    // process (resets on server restart — deliberately no file persistence).
+    this.records = sharedRecords;
+    this.roundCircuitKey = null; // full-config key of the circuit being raced
+    this.roundNewRecords = [];   // records set during the current round
     this.slots = new Map();   // id -> {s, off} starting grid position
     this.nextId = 1;
     this.countdownTimer = null;
@@ -239,6 +246,15 @@ class Room {
         this.nextRound();
         break;
 
+      case 'records': {
+        // Read-only query: which records already exist for this (candidate)
+        // circuit config? The circuit menu shows them while a circuit is set.
+        // Sanitized first, so a hostile client cannot probe or forge keys.
+        const config = this.sanitizeCircuitConfig(msg.config);
+        p.ws.send(JSON.stringify({ t: 'records', config, entries: this.records.get(circuitKey(config)) }));
+        break;
+      }
+
       default:
         break;
     }
@@ -339,11 +355,14 @@ class Room {
     this.endingAt = 0;
     for (const p of this.players.values()) this.totals.delete(p.id); // fresh round stats
     const config = this.circuitConfig || circuitgen.makeConfig({ seed: this.seed });
+    this.roundCircuitKey = circuitKey(config); // records for this round key off this
+    this.roundNewRecords = [];
     const payload = {
       t: 'countdown',
       duration: COUNTDOWN_MS,
       seed: config.seed,
       circuit: config,
+      circuitKey: this.roundCircuitKey,
       widthFactor: this.widthFactor,
       startLineS,
       slots: [...this.slots.entries()].map(([id, s]) => ({ id, ...s })),
@@ -375,6 +394,11 @@ class Room {
     const order = this.results.filter((r) => !r.dnf).length + 1;
     const points = POINTS[order - 1] || 1;
     this.results.push({ id: p.id, name: p.name, vehicleId: p.vehicleId, order, time, dnf: false, points });
+
+    // Per-circuit record: this pilot's best time on this exact circuit config.
+    // DNFs never reach here (quit/stragglers are recorded elsewhere).
+    const rec = this.records.record(this.roundCircuitKey, p.name, time);
+    if (rec.isNew) this.roundNewRecords.push({ name: p.name, time });
 
     // Shared broadcast: every screen sees the same finish order (drives the HUD).
     this.broadcast({ t: 'finished', id: p.id, time, order, points });
@@ -432,6 +456,9 @@ class Room {
       family: this.family,
       results: this.results,
       totals: Object.fromEntries(this.totals),
+      circuit: this.circuitConfig,
+      records: this.records.get(this.roundCircuitKey),
+      newRecords: this.roundNewRecords,
     });
   }
 
