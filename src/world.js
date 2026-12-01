@@ -115,16 +115,20 @@ function label(ctx, text, x, y) {
 }
 
 function drawDecor(ctx, trees) {
-  for (const [x, y, r, variant, biome] of trees) {
+  for (const [x, y, r, variant, biome, rot] of trees) {
     const sprites = biome ? biomeDecorSprites(biome) : treeSprites();
     if (sprites.length > 0) {
       const img = sprites[(variant || 0) % sprites.length];
-      // offset shadow under the canopy: sells the height
-      ctx.fillStyle = 'rgba(6,10,6,0.30)';
+      // soft shadow under the sprite: sells the height
+      ctx.fillStyle = 'rgba(6,10,6,0.26)';
       ctx.beginPath();
-      ctx.ellipse(x + r * 0.22, y + r * 0.28, r * 1.02, r * 0.9, 0, 0, Math.PI * 2);
+      ctx.ellipse(x + r * 0.22, y + r * 0.3, r * 0.94, r * 0.8, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.drawImage(img, x - r, y - r, r * 2, r * 2);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rot || 0);
+      ctx.drawImage(img, -r, -r, r * 2, r * 2);
+      ctx.restore();
     } else {
       // flat fallback until the sprites are loaded (and if the files are missing)
       ctx.fillStyle = '#2c5e2a';
@@ -269,19 +273,20 @@ function makeDecor(cl, sections, water, rnd, density = 0.5, biomes = null) {
     x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y);
   }
   const M = 750;
-  const count = Math.round(24 + density * (64 - 24)); // 24..64 by decoration density
+  const count = Math.round(60 + density * (130 - 60)); // 60..130 by decoration density
   const trees = [];
   let guard = 0;
-  while (trees.length < count && guard++ < 3000) {
+  while (trees.length < count && guard++ < 6000) {
     const x = lerp(x0 - M, x1 + M, rnd());
     const y = lerp(y0 - M, y1 + M, rnd());
     const info = trackInfoAt(cl, sections, x, y);
-    if (info.dist < info.section.width / 2 + 90) continue; // keep clear of the road
+    const r = 38 + rnd() * 26; // 38..64 -> 76..128px sprites, clearly visible beside the car
+    if (info.dist < info.section.width / 2 + r + 70) continue; // keep clear of the road
     if (x > water.x - 50 && x < water.x + water.w + 50 &&
         y > water.y - 50 && y < water.y + water.h + 50) continue; // not in the water
-    // 4th: sprite variant, 5th: biome owning this arc-length (or null classic)
+    // 4th: sprite variant, 5th: biome owning this arc-length (or null classic), 6th: random rotation
     const biome = biomes ? biomeAt(biomes, info.s, cl.total) : null;
-    trees.push([x, y, 20 + rnd() * 14, Math.floor(rnd() * 3), biome]);
+    trees.push([x, y, r, Math.floor(rnd() * 3), biome, rnd() * Math.PI * 2]);
   }
   return trees;
 }

@@ -42,6 +42,71 @@ function downscale(img, target) {
   return src;
 }
 
+// Some generated road tiles bake a double-yellow center line into the frame.
+// Drawn as a pattern across a 160px-wide road stroke, that baked line lands at
+// arbitrary offsets (not on the road's center), so it reads as a misaligned
+// yellow stripe. Detect the narrow column cluster of yellow pixels (>30% of a
+// column) and repaint it with the local asphalt average.
+function asCanvas(img) {
+  if (img instanceof HTMLCanvasElement) return img;
+  const c = document.createElement('canvas');
+  c.width = img.width;
+  c.height = img.height;
+  c.getContext('2d').drawImage(img, 0, 0);
+  return c;
+}
+
+function stripBakedCenterLine(img) {
+  const canvas = asCanvas(img);
+  const t = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+  const id = t.getImageData(0, 0, w, h);
+  const d = id.data;
+  const isYellow = (r, g, b) => r > 150 && g > 110 && b < 110;
+  const colFrac = new Float64Array(w);
+  for (let x = 0; x < w; x++) {
+    let count = 0;
+    for (let y = 0; y < h; y++) {
+      const i = (y * w + x) * 4;
+      if (isYellow(d[i], d[i + 1], d[i + 2])) count++;
+    }
+    colFrac[x] = count / h;
+  }
+  const band = new Set();
+  let x = 0;
+  while (x < w) {
+    if (colFrac[x] > 0.3) {
+      while (x < w && colFrac[x] > 0.3) { band.add(x); x++; }
+    } else x++;
+  }
+  if (band.size === 0) return;
+  const sorted = [...band].sort((a, b) => a - b);
+  const first = sorted[0], last = sorted[sorted.length - 1];
+  const leftCols = [];
+  for (let cx = Math.max(0, first - 6); cx < first; cx++) leftCols.push(cx);
+  const rightCols = [];
+  for (let cx = last + 1; cx <= Math.min(w - 1, last + 6); cx++) rightCols.push(cx);
+  const source = leftCols.length ? leftCols : rightCols;
+  if (!source.length) return;
+  let ar = 0, ag = 0, ab = 0, n = 0;
+  for (const cx of source) {
+    for (let y = 0; y < h; y++) {
+      const i = (y * w + cx) * 4;
+      ar += d[i]; ag += d[i + 1]; ab += d[i + 2]; n++;
+    }
+  }
+  const avgR = Math.round(ar / n), avgG = Math.round(ag / n), avgB = Math.round(ab / n);
+  for (const cx of band) {
+    for (let y = 0; y < h; y++) {
+      const i = (y * w + cx) * 4;
+      if (isYellow(d[i], d[i + 1], d[i + 2])) {
+        d[i] = avgR; d[i + 1] = avgG; d[i + 2] = avgB;
+      }
+    }
+  }
+  t.putImageData(id, 0, 0);
+}
+
 // Bake a canopy into a small circular sprite: step-downscale to SPRITE_PX
 // (same chunky pipeline as the tiles), then mask to a circle so the square
 // corners of the generated frame never show.
@@ -86,18 +151,17 @@ function load(src) {
 
 // A biome decor sprite can be a square tile-ish frame OR a transparent decor
 // PNG; either way it is downscaled to SPRITE_PX and drawn at 2r. `_decor.png`
-// and `_decor2.png` (and `_decor3.png`) are all loaded and returned as an array
-// so the caller can pick one variant per placement.
+// and `_decor2.png` are all loaded and returned as an array so the caller can
+// pick one variant per placement.
 async function biomeImages(biome) {
   const srcs = [
     'assets/biomes/' + biome + '_grass.png',
     'assets/biomes/' + biome + '_road.png',
     'assets/biomes/' + biome + '_decor.png',
     'assets/biomes/' + biome + '_decor2.png',
-    'assets/biomes/' + biome + '_decor3.png',
   ];
-  const [grass, road, d0, d1, d2] = await Promise.all(srcs.map(load));
-  return { grass, road, decors: [d0, d1, d2].filter(Boolean) };
+  const [grass, road, d0, d1] = await Promise.all(srcs.map(load));
+  return { grass, road, decors: [d0, d1].filter(Boolean) };
 }
 
 // Call once with the game's 2d context. Resolves when all tiles are loaded
@@ -116,7 +180,11 @@ export async function loadTextures(ctx) {
   for (const biome of BIOME_NAMES) {
     const { grass: g, road: r, decors: ds } = await biomeImages(biome);
     if (g) state.biomeGrass[biome] = ctx.createPattern(downscale(g, TILE_PX), 'repeat');
-    if (r) state.biomeRoad[biome] = ctx.createPattern(downscale(r, TILE_PX), 'repeat');
+    if (r) {
+      const stripped = downscale(r, TILE_PX);
+      stripBakedCenterLine(stripped);
+      state.biomeRoad[biome] = ctx.createPattern(stripped, 'repeat');
+    }
     if (ds.length) state.biomeDecor[biome] = ds.map(decorSprite);
   }
   const loaded = Object.keys(state.biomeGrass).length;

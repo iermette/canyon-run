@@ -249,10 +249,12 @@ class Room {
   // Open the circuit window: the server picks a random connected player as the
   // decider; everyone else follows read-only. The decider submits live values
   // (relayed) + a confirm; on timeout the server randomizes.
+  // With a single connected player there is no choice: that player is the
+  // decider, necessarily (no random pick).
   beginCircuit() {
     const ids = [...this.players.keys()];
     if (ids.length === 0) return;
-    this.deciderId = ids[(Math.random() * ids.length) | 0];
+    this.deciderId = ids.length === 1 ? ids[0] : ids[(Math.random() * ids.length) | 0];
     this.circuitConfig = null;
     this.circuitDeadline = Date.now() + CIRCUIT_WINDOW_MS;
     this.broadcast({ t: 'circuit', deciderId: this.deciderId, deadline: this.circuitDeadline });

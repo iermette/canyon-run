@@ -128,25 +128,25 @@ export class CircuitMenu {
         chain.push(cand);
       }
       this.config.biomes = chain;
-      return null;
+      return 'edited';
     }
     if (field === 'length') {
       const idx = this.lengthIndex() + dir;
       this._setLength(idx);
-      return null;
+      return 'edited';
     }
     if (field === 'seed') {
       this.config.seed = (this.config.seed + dir * 7919) >>> 0;
       this.config.biomes = chainBiomes(this.config.length, this.config.seed);
-      return null;
+      return 'edited';
     }
     if (field === 'density') {
       this._setDensity(this.config.density + dir * 0.1);
-      return null;
+      return 'edited';
     }
     if (field === 'difficulty') {
       this._setDifficulty(this.config.difficulty + dir * 0.1);
-      return null;
+      return 'edited';
     }
     return null;
   }
@@ -184,7 +184,7 @@ export class CircuitMenu {
     // Synced countdown at the top (mp only, while the window is open).
     const mp = this.mode === 'mp';
     if (mp && this.deadline > 0) {
-      const left = Math.max(0, this.deadline - performance.now());
+      const left = Math.max(0, this.deadline - Date.now());
       if (left > 0) {
         ctx.fillStyle = 'rgba(245,166,35,0.14)';
         ctx.fillRect(0, 0, w, 46);
@@ -261,14 +261,16 @@ export class CircuitMenu {
     ctx.fillText(this.editable ? 'CONFIRMER ✓' : 'EN COURS…', confBtn.x + confBtn.w / 2, confBtn.y + confBtn.h / 2 + 1);
     this.hitZones.push({ type: 'confirm', x: confBtn.x, y: confBtn.y, w: confBtn.w, h: confBtn.h });
 
-    // Back button (bottom-left corner)
-    const backBtn = { x: 18, y: h - 62, w: 96, h: 40 };
-    ctx.fillStyle = 'rgba(255,255,255,0.05)';
-    roundRectPath(ctx, backBtn.x, backBtn.y, backBtn.w, backBtn.h, 8); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 1; ctx.stroke();
-    ctx.fillStyle = '#cfd6e6'; ctx.font = 'bold 13px "Courier New", monospace'; ctx.textAlign = 'center';
-    ctx.fillText('← Retour', backBtn.x + backBtn.w / 2, backBtn.y + backBtn.h / 2 + 1);
-    this.hitZones.push({ type: 'back', x: backBtn.x, y: backBtn.y, w: backBtn.w, h: backBtn.h });
+    // Back button (bottom-left corner) — solo only; in MP the window is server-side
+    if (!mp) {
+      const backBtn = { x: 18, y: h - 62, w: 96, h: 40 };
+      ctx.fillStyle = 'rgba(255,255,255,0.05)';
+      roundRectPath(ctx, backBtn.x, backBtn.y, backBtn.w, backBtn.h, 8); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 1; ctx.stroke();
+      ctx.fillStyle = '#cfd6e6'; ctx.font = 'bold 13px "Courier New", monospace'; ctx.textAlign = 'center';
+      ctx.fillText('← Retour', backBtn.x + backBtn.w / 2, backBtn.y + backBtn.h / 2 + 1);
+      this.hitZones.push({ type: 'back', x: backBtn.x, y: backBtn.y, w: backBtn.w, h: backBtn.h });
+    }
 
     ctx.restore();
   }

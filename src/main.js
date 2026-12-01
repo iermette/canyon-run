@@ -8,6 +8,7 @@ import { chaseTarget } from './turbo.js';
 import { contactBump, PUSHER_SLOWDOWN, vehicleById } from './bump.js';
 import { resolveCarOverlap } from './solidity.js';
 import { Garage } from './garage.js';
+import { CircuitMenu } from './circuitmenu.js';
 import { Net } from './net.js';
 import { Remotes } from './remotes.js';
 import { loadTextures } from './textures.js';
@@ -45,6 +46,7 @@ let finishSent = false;
 const garage = new Garage();
 garage.shareUrl = location.href.split('#')[0];
 garage.draftName = playerName; // prefill the name screen from ?name=... if present
+const circuitMenu = new CircuitMenu();
 
 function tryConnect() { net.connect(playerName); }
 net.on('connect', () => { mode = 'mp'; wasMp = true; garage.mode = 'mp'; });
@@ -84,10 +86,32 @@ net.on('family', (m) => {
   garage.applyFamily(m.id);
 });
 
+// Circuit selection window (mp): the server designates a decider; everyone
+// else follows read-only. The decider's live values are relayed as
+// 'circuitValue' messages and mirrored here for the spectators.
+net.on('circuit', (m) => {
+  // The window opens server-side: everyone (including spectators, who never
+  // pressed Enter) transitions to the circuit phase. The finalized broadcast
+  // (done) is ignored — the countdown message follows and drives the transition.
+  if (!m || m.done) return;
+  if (phase !== 'garage' && phase !== 'circuit') return; // stale broadcast
+  phase = 'circuit';
+  circuitMenu.setMode('mp');
+  circuitMenu.setDecider(m.deciderId === myId, m.deadline);
+  // The decider broadcasts their starting config once so spectators mirror it
+  // immediately (they only see live edits afterwards).
+  if (m.deciderId === myId) net.send({ t: 'circuitValue', config: circuitMenu.config });
+});
+net.on('circuitValue', (m) => {
+  if (phase !== 'circuit') return;
+  if (!m || m.deciderId === myId) return; // never trust our own echo
+  circuitMenu.setConfig(m.config);
+});
+
 net.on('countdown', (m) => {
   const slot = m.slots.find((s) => s.id === myId);
   if (!slot) return; // not in this round (joined mid-race): wait for the next one
-  world = createWorld(m.seed, { widthFactor: m.widthFactor, startLineS: m.startLineS });
+  world = createWorld(m.seed, { widthFactor: m.widthFactor, startLineS: m.startLineS, config: m.circuit });
   car.world = world;
   const p = pointAt(world.cl, slot.s);
   const pos = placeOnTrack(world.cl, slot.s, slot.off);
@@ -166,17 +190,54 @@ tryConnect();
 // already the screen-space coords the garage draws its cards in.
 canvas.addEventListener('click', (e) => {
   if (phase === 'scoring') { net.send({ t: 'next' }); return; } // "Suivant": back to the menu
+  if (phase === 'circuit') { dispatchCircuitAction(circuitMenu.handleClick(e.clientX, e.clientY)); return; }
   if (phase !== 'garage' || !garage.nameDone) return;
   const action = garage.handleClick(e.clientX, e.clientY);
   if (action === 'select' && mode === 'mp') {
     garage.localReady = false; // new selection: my 'ready' is stale
     net.send({ t: 'vehicle', vehicleId: garage.selected.id });
   } else if (action === 'confirm') {
-    if (mode === 'solo') startRace();
+    if (mode === 'solo') openCircuitMenuSolo();
     else if (!garage.localReady) { garage.localReady = true; net.send({ t: 'ready', vehicleId: garage.selected.id }); }
-    else net.send({ t: 'start' });
+    else { openCircuitMenuMp(); net.send({ t: 'start' }); }
   }
 });
+
+// Circuit-selection window: entry, actions, andsolo/mp confirmation.
+function openCircuitMenuSolo() {
+  phase = 'circuit';
+  circuitMenu.setMode('solo');
+  circuitMenu.setDecider(true, 0);
+}
+function openCircuitMenuMp() {
+  phase = 'circuit';
+  circuitMenu.setMode('mp');
+  circuitMenu.setDecider(false, 0); // until the server broadcasts the real decider
+}
+function confirmCircuitSolo() {
+  const config = circuitMenu.config;
+  switchWorld(createWorld(config.seed, { config }));
+  startRace();
+}
+function dispatchCircuitAction(action) {
+  if (action === 'back') {
+    if (mode === 'solo') phase = 'garage'; // mp: the window is server-side
+    return;
+  }
+  if (action === 'confirm') {
+    if (mode === 'solo') confirmCircuitSolo();
+    else net.send({ t: 'circuit', config: circuitMenu.config });
+    return;
+  }
+  if (action === 'randomize') {
+    circuitMenu.randomize();
+    if (mode === 'mp' && circuitMenu.editable) net.send({ t: 'circuitValue', config: circuitMenu.config });
+    return;
+  }
+  if (action === 'edited') {
+    if (mode === 'mp' && circuitMenu.editable) net.send({ t: 'circuitValue', config: circuitMenu.config });
+  }
+}
 
 function startRace() {
   car.setVehicle(garage.selected);
@@ -238,11 +299,13 @@ function frame(now) {
     if (action === 'name') {
       // Tell the room our name so other players see it (queued until connected).
       net.send({ t: 'name', name: garage.name });
-    } else if (action === 'confirm') startRace();
+    } else if (action === 'confirm' && mode === 'solo') openCircuitMenuSolo();
     else if (mode === 'mp' && action === 'ready') net.send({ t: 'ready', vehicleId: garage.selected.id });
     else if (mode === 'mp' && action === 'vehicle') net.send({ t: 'vehicle', vehicleId: garage.selected.id });
-    else if (mode === 'mp' && action === 'start') net.send({ t: 'start' });
+    else if (mode === 'mp' && action === 'start') { openCircuitMenuMp(); net.send({ t: 'start' }); }
     else if (mode === 'mp' && action === 'draw') net.send({ t: 'draw' });
+  } else if (phase === 'circuit') {
+    dispatchCircuitAction(circuitMenu.update(input));
   } else if (phase === 'countdown') {
     gameState.update(dt, world); // checkered countdown display
     if (gameState.state !== State.COUNTDOWN) phase = 'racing'; // solo GO (mp waits for the server's 'go')
@@ -358,13 +421,15 @@ function frame(now) {
 
   camera.apply(ctx, w, h); // world space: car stays (near) centered
   world.draw(ctx, w, h);
-  if (phase !== 'garage') remotes.draw(ctx, now);
+  if (phase !== 'garage' && phase !== 'circuit') remotes.draw(ctx, now);
   car.draw(ctx);
   gameState.drawImpactFx(ctx, now); // crash ring, or the plouf! over the sinking car
   camera.restore(ctx);     // back to screen space
 
   if (phase === 'garage') {
     garage.draw(ctx, w, h);
+  } else if (phase === 'circuit') {
+    circuitMenu.draw(ctx, w, h);
   } else if (phase === 'ending') {
     drawEndingOverlay(ctx, w, h, endingAt, now);
   } else if (phase === 'scoring') {

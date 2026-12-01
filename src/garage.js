@@ -297,7 +297,7 @@ export class Garage {
       this.spin.spin(this.mode === 'mp' ? this.mpDrawnFamily : pickFamilyIndex());
     }
     const confirm = input.wasPressed('Enter') || input.wasPressed('NumpadEnter') || input.wasPressed('Space');
-    if (confirm && this.spin.spinning) this.spin.t = this.spin.dur; // fast-forward this frame
+    if (confirm && this.spin.spinning) this.spin.t = 0; // fast-forward this frame
     const r = this.spin.update(dt);
     if (r !== null && !this.spinDone) {
       this.spinDone = true;
