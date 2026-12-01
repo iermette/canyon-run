@@ -37,27 +37,34 @@ const GEN = {
 // bend its chord can dip just under minGap without any overlap risk). Anything
 // farther can only come back within minGap after looping almost all the way
 // around (d > ~1230), which is exactly the self-crossing case we want to reject.
-function clearOfTrack(pts, cum, pArc, p) {
+function clearOfTrack(pts, cum, pArc, p, minR) {
   const g2 = GEN.minGap * GEN.minGap;
+  // localArc scales with the driving radius: tighter corners need a tighter
+  // same-section radius to avoid false self-crossing rejections.
+  const localArc = Math.max(GEN.localArc, minR * 2);
   for (let i = 0; i < pts.length; i++) {
-    if (pArc - cum[i] < GEN.localArc) continue; // same local road section
+    if (pArc - cum[i] < localArc) continue; // same local road section
     const dx = pts[i].x - p.x, dy = pts[i].y - p.y;
     if (dx * dx + dy * dy < g2) return false;
   }
   return true;
 }
 
-function walkOnce(seed) {
+function walkOnce(seed, opts) {
   const rnd = mulberry32(seed);
   const pts = [{ x: 0, y: 0 }, { x: GEN.firstStraight, y: 0 }];
   const cum = [0, GEN.firstStraight];
   let heading = 0; // start facing +x so the spawn zone is a straight
   let s = GEN.firstStraight;
-  const target = lerp(GEN.targetLength[0], GEN.targetLength[1], rnd());
+  const target = opts && opts.targetLength != null
+    ? opts.targetLength
+    : lerp(GEN.targetLength[0], GEN.targetLength[1], rnd());
+  const minR = opts && opts.minRadius != null ? opts.minRadius : GEN.minRadius;
+  const maxTurnScale = opts && opts.maxTurnScale != null ? opts.maxTurnScale : 0.9;
 
   while (s < target) {
     const step = lerp(GEN.minStep, GEN.maxStep, rnd());
-    const maxTurn = Math.min(0.9, step / GEN.minRadius); // curvature bound
+    const maxTurn = Math.min(maxTurnScale, step / minR); // curvature bound
     let placed = false;
     for (let attempt = 0; attempt < 20 && !placed; attempt++) {
       const h = heading + (rnd() * 2 - 1) * maxTurn;
@@ -65,7 +72,7 @@ function walkOnce(seed) {
         x: pts[pts.length - 1].x + Math.cos(h) * step,
         y: pts[pts.length - 1].y + Math.sin(h) * step,
       };
-      if (clearOfTrack(pts, cum, s + step, p)) {
+      if (clearOfTrack(pts, cum, s + step, p, minR)) {
         pts.push(p); cum.push(s + step); heading = h; s += step; placed = true;
       }
     }
@@ -84,10 +91,10 @@ function walkOnce(seed) {
 
 // Deterministic per seed: if the walk dead-ends too early (rare), retry with a
 // derived seed before giving up; the longest result wins as fallback.
-export function generateTrack(seed) {
+export function generateTrack(seed, opts = {}) {
   let fallback = null;
   for (let attempt = 0; attempt < 6; attempt++) {
-    const t = walkOnce((seed + attempt * 7919) >>> 0);
+    const t = walkOnce((seed + attempt * 7919) >>> 0, opts);
     if (!fallback || t.total > fallback.total) fallback = t;
     if (t.total >= GEN.minTotal) return t;
   }

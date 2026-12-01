@@ -21,6 +21,11 @@
 // The client (src/main.js) mirrors these phases and draws the scoreboard.
 // Solo mode is untouched: with no server the game stays fully local.
 
+// Circuit generation rules come from the shared source of truth (src/circuitgen.js)
+// — loaded via require(esm) (Node >= 22) so server-side fallbacks and client-side
+// menu math stay in sync by construction.
+const circuitgen = require('../src/circuitgen.js');
+
 const PLAYER_COLORS = [
   '#ff5a4e', '#ffd23e', '#7dff8a', '#3dd6f5', '#b07aff',
   '#ff9de2', '#ffa94d', '#8ef5c0', '#f5f5f5', '#ff7ab8',
@@ -32,6 +37,7 @@ const GRACE_MS = 15000;    // first finish -> synchronized round end (late racer
 const ENDING_MS = 3000;    // the synchronized 3-2-1 shown on every screen
 const MAX_PLAYERS = 15;
 const FAMILY_COUNT = 5;    // must stay in sync with FAMILY_COUNT in src/families.js
+const CIRCUIT_WINDOW_MS = 30000; // the decider gets this long to set the circuit
 const POINTS = [10, 7, 5, 3, 1, 1, 1, 1, 1, 1]; // 1st..10th, then 1
 
 class Room {
@@ -40,6 +46,14 @@ class Room {
     this.phase = 'lobby';     // lobby | countdown | racing | scoring
     this.seed = ((Math.random() * 0x7fffffff) | 1); // non-zero: random track for round 1
     this.racingIds = new Set();
+    // Circuit selection phase: one random connected player (the decider) sets
+    // the circuit for the round within CIRCUIT_WINDOW_MS; on timeout the
+    // server picks a fully random combination. The decider may submit a live
+    // config for the others to follow along; the confirm is re-validated.
+    this.deciderId = null;
+    this.circuitDeadline = 0; // ms timestamp, 0 = window closed
+    this.circuitTimer = null;
+    this.circuitConfig = null; // validated/random config for the round
     this.slots = new Map();   // id -> {s, off} starting grid position
     this.nextId = 1;
     this.countdownTimer = null;
@@ -149,8 +163,32 @@ class Room {
 
       case 'start':
         if (this.phase !== 'lobby') return;
-        this.startCountdown();
+        if (this.circuitDeadline > 0) return; // window already open (idempotent)
+        this.beginCircuit();
         break;
+
+      case 'circuit': {
+        // The decider's confirm: validate + broadcast, then start the countdown.
+        if (this.phase !== 'lobby') return;
+        if (this.deciderId !== p.id) return; // only the decider may confirm
+        if (this.circuitDeadline <= 0) return; // window closed already
+        const config = this.sanitizeCircuitConfig(msg.config);
+        this.finalizeCircuit(config);
+        break;
+      }
+
+      case 'circuitValue': {
+        // Live mirror of the decider's selections (read-only for everyone
+        // else). Dumb relay: no validation, no re-broadcast to the decider.
+        if (this.phase !== 'lobby') return;
+        if (this.deciderId !== p.id) return;
+        const config = this.sanitizeCircuitConfig(msg.config);
+        const out = JSON.stringify({ t: 'circuitValue', deciderId: p.id, config });
+        for (const q of this.players.values()) {
+          if (q !== p) q.ws.send(out);
+        }
+        break;
+      }
 
       case 'snap':
         // Relay to every other racer only — spectators and lobby players don't need it.
@@ -206,6 +244,75 @@ class Room {
     }
   }
 
+  // ---- circuit selection ------------------------------------------------------
+
+  // Open the circuit window: the server picks a random connected player as the
+  // decider; everyone else follows read-only. The decider submits live values
+  // (relayed) + a confirm; on timeout the server randomizes.
+  beginCircuit() {
+    const ids = [...this.players.keys()];
+    if (ids.length === 0) return;
+    this.deciderId = ids[(Math.random() * ids.length) | 0];
+    this.circuitConfig = null;
+    this.circuitDeadline = Date.now() + CIRCUIT_WINDOW_MS;
+    this.broadcast({ t: 'circuit', deciderId: this.deciderId, deadline: this.circuitDeadline });
+    this.circuitTimer = setTimeout(() => this.onCircuitTimeout(), CIRCUIT_WINDOW_MS);
+  }
+
+  // Any live value from the decider: relay it to the other players (they follow).
+  // (Handled inline in the message switch.)
+
+  onCircuitTimeout() {
+    this.circuitTimer = null;
+    this.finalizeCircuit(this.randomCircuitConfig());
+  }
+
+  finalizeCircuit(config) {
+    if (this.circuitConfig) return; // already finalized (idempotent)
+    if (this.circuitTimer) { clearTimeout(this.circuitTimer); this.circuitTimer = null; }
+    this.circuitConfig = config;
+    this.circuitDeadline = 0;
+    const decider = this.deciderId;
+    this.deciderId = null;
+    this.broadcast({ t: 'circuit', done: true, config, deciderId: decider });
+    this.startCountdown();
+  }
+
+  randomCircuitConfig() {
+    // Fully random combination for the MP timeout: length, biomes, seed,
+    // density and difficulty — all drawn from the shared circuitgen rules.
+    return circuitgen.randomConfig(Math.random);
+  }
+
+  // Validate + normalize a client-supplied config. Any missing/invalid knob is
+  // replaced with a sensible default (never throws — the server must not crash).
+  sanitizeCircuitConfig(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    let seed = Number(r.seed);
+    if (!Number.isFinite(seed)) seed = ((Math.random() * 0x7fffffff) | 1);
+    seed = Math.floor(Math.abs(seed)) >>> 0;
+    // Length: clamp to the legal range, else the default.
+    let length = Number(r.length);
+    if (!Number.isFinite(length)) length = 9500;
+    length = Math.max(7000, Math.min(13000, Math.round(length)));
+    // Biomes: keep distinct, known, length-consistent; drop unknown; fill from
+    // the deterministic chain (same rule the client uses).
+    const chain = circuitgen.chainBiomes(length, seed);
+    let biomes = Array.isArray(r.biomes)
+      ? r.biomes.filter((b) => circuitgen.BIOMES.includes(b))
+      : [];
+    biomes = [...new Set(biomes)];
+    if (biomes.length !== chain.length) biomes = chain;
+    biomes = biomes.slice(0, chain.length);
+    let density = Number(r.density);
+    if (!Number.isFinite(density)) density = 0.5;
+    density = Math.min(1, Math.max(0.2, density));
+    let difficulty = Number(r.difficulty);
+    if (!Number.isFinite(difficulty)) difficulty = 0.5;
+    difficulty = Math.min(1, Math.max(0.1, difficulty));
+    return { seed, length, biomes, density, difficulty };
+  }
+
   startCountdown() {
     const ids = [...this.players.keys()];
     if (ids.length === 0) return;
@@ -229,10 +336,12 @@ class Room {
     this.graceUntil = 0;
     this.endingAt = 0;
     for (const p of this.players.values()) this.totals.delete(p.id); // fresh round stats
+    const config = this.circuitConfig || circuitgen.makeConfig({ seed: this.seed });
     const payload = {
       t: 'countdown',
       duration: COUNTDOWN_MS,
-      seed: this.seed,
+      seed: config.seed,
+      circuit: config,
       widthFactor: this.widthFactor,
       startLineS,
       slots: [...this.slots.entries()].map(([id, s]) => ({ id, ...s })),
@@ -335,8 +444,13 @@ class Room {
     this.graceUntil = 0;
     this.endingAt = 0;
 
+    // Fresh circuit selection for this round: close any open window and reset.
+    this.deciderId = null;
+    this.circuitDeadline = 0;
+    this.circuitConfig = null;
+    if (this.circuitTimer) { clearTimeout(this.circuitTimer); this.circuitTimer = null; }
     this.drawFamily(); // the wheel turns: the raced category is eliminated, fresh draw
-    this.seed = ((Math.random() * 0x7fffffff) | 1); // fresh shared track
+    this.seed = ((Math.random() * 0x7fffffff) | 1); // fresh shared track (fallback)
     this.phase = 'lobby';
     for (const p of this.players.values()) { p.ready = false; this.totals.delete(p.id); }
 
@@ -389,6 +503,7 @@ class Room {
     if (this.countdownTimer) { clearTimeout(this.countdownTimer); this.countdownTimer = null; }
     if (this.graceTimer) { clearTimeout(this.graceTimer); this.graceTimer = null; }
     if (this.endingTimer) { clearTimeout(this.endingTimer); this.endingTimer = null; }
+    if (this.circuitTimer) { clearTimeout(this.circuitTimer); this.circuitTimer = null; }
   }
 
   sendLobbyTo(p) {

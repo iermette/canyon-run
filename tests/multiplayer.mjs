@@ -112,6 +112,13 @@ check(true, 'vehicle change without ready updates the lobby (Carol -> bus)');
 [A, B, C].forEach((c) => c.clear()); // only round messages from here on
 
 A.send({ t: 'start' });
+// 'start' opens the circuit-selection window instead of starting the countdown:
+// the server designates a decider who must confirm (or the window times out).
+const circ = await Promise.all([A.next((m) => m.t === 'circuit' && !m.done), B.next((m) => m.t === 'circuit' && !m.done), C.next((m) => m.t === 'circuit' && !m.done)]);
+const deciderId = circ[0].deciderId;
+check(circ.every((m) => m.deciderId === deciderId), `circuit window opened (decider ${deciderId})`);
+const decider = deciderId === A.id ? A : deciderId === B.id ? B : C;
+decider.send({ t: 'circuit', config: { seed: 1234, length: 9500, density: 0.5, difficulty: 0.5 } });
 const cd = await Promise.all([A.next((m) => m.t === 'countdown'), B.next((m) => m.t === 'countdown'), C.next((m) => m.t === 'countdown')]);
 check(cd.every((m) => m.seed > 0 && m.slots.length === 3), `countdown broadcast to all with 3 grid slots (seed ${cd[0].seed})`);
 check(cd.every((m) => m.players.find((p) => p.id === A.id)?.name === 'Zoe'), 'renamed player keeps the new name in the countdown payload');

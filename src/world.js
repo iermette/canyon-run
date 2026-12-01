@@ -1,6 +1,10 @@
 import { clamp, lerp, closestPointOnSegment, roundRectPath } from './utils.js';
 import { generateTrack, mulberry32 } from './trackgen.js';
-import { grassStyle, roadStyle, treeSprites } from './textures.js';
+import { difficultyParams, biomeAt, chainRanges } from './circuitgen.js';
+
+function circuitgenMinRadius(difficulty) { return difficultyParams(difficulty).minRadius; }
+function circuitgenMaxTurn(difficulty) { return difficultyParams(difficulty).cornerAngle; }
+import { grassStyle, roadStyle, treeSprites, biomeDecorSprites } from './textures.js';
 
 // Classic hand-crafted track (seed 0). Centerline waypoints in world units.
 const CLASSIC_WAYPOINTS = [
@@ -110,12 +114,12 @@ function label(ctx, text, x, y) {
   ctx.fillText(text, x, y);
 }
 
-function drawTrees(ctx, trees) {
-  const sprites = treeSprites();
-  for (const [x, y, r, variant] of trees) {
+function drawDecor(ctx, trees) {
+  for (const [x, y, r, variant, biome] of trees) {
+    const sprites = biome ? biomeDecorSprites(biome) : treeSprites();
     if (sprites.length > 0) {
-      const img = sprites[((variant ?? 0) % sprites.length + sprites.length) % sprites.length];
-      // offset shadow under the canopy: sells the tree's height
+      const img = sprites[(variant || 0) % sprites.length];
+      // offset shadow under the canopy: sells the height
       ctx.fillStyle = 'rgba(6,10,6,0.30)';
       ctx.beginPath();
       ctx.ellipse(x + r * 0.22, y + r * 0.28, r * 1.02, r * 0.9, 0, 0, Math.PI * 2);
@@ -181,7 +185,7 @@ const sectionMid = (sec, total) => (sec.from + Math.min(sec.to, total)) / 2;
 // randomized positions/offsets. A circle offset to one side always leaves a
 // wide lane on the other (freeLane = W + |off| - r); the barrier keeps a
 // >= 55 free lane opposite its gap.
-function makeObstacles(cl, sections, rnd) {
+function makeObstacles(cl, sections, rnd, density = 1.0) {
   const obs = [];
   const total = cl.total;
   const finishS = total - 300;
@@ -197,12 +201,17 @@ function makeObstacles(cl, sections, rnd) {
     obs.push({ shape: 'circle', kind, r, ...placeOnTrack(cl, s, off) });
   };
 
-  // OPEN: two obstacles well apart along the section.
+  // OPEN: 2 base obstacles well apart along the section + density-scaled extras.
   const oA = open.from + 450, oB = open.to - 200;
+  const openExtra = Math.round(density * 3);
   let f1 = rnd(), f2 = rnd();
   for (let i = 0; i < 8 && Math.abs(f1 - f2) < 0.45; i++) f2 = rnd();
   putCircle(open, lerp(oA, oB, f1), 'cone', 16 + rnd() * 4);
   putCircle(open, lerp(oA, oB, f2), 'barrel', 18 + rnd() * 4);
+  for (let i = 0; i < openExtra; i++) {
+    const f = rnd();
+    putCircle(open, lerp(oA, oB, f), i % 2 === 0 ? 'cone' : 'barrel', 16 + rnd() * 4);
+  }
 
   // TUNNEL: one rock near the centerline (narrow road = tight squeeze).
   {
@@ -227,34 +236,52 @@ function makeObstacles(cl, sections, rnd) {
     }
   }
 
-  // FINISH approach: slalom of two cones on alternating sides.
+  // FINISH approach: slalom of two cones on alternating sides + density extras.
   const side = rnd() < 0.5 ? -1 : 1;
   putCircle(finish, finishS - 260, 'cone', 16, side);
   putCircle(finish, finishS - 130, 'cone', 16, -side);
+  const finishExtra = Math.round((density - 1) * 3);
+  for (let i = 0; i < finishExtra; i++) {
+    putCircle(finish, finishS - 60 - i * 90, 'cone', 16, i % 2 === 0 ? side : -side);
+  }
 
   return obs;
+}
+
+// Decor density: 0..1 circuit decoration density (default 0.5 -> mid).
+function worldDecorDensity(opts) {
+  const d = opts && opts.config ? opts.config.density : 0.5;
+  return typeof d === 'number' ? d : 0.5;
+}
+// Obstacle density: scales the obstacle count from the difficulty knob.
+function worldObstacleDensity(opts) {
+  const diff = opts && opts.config ? opts.config.difficulty : 0.5;
+  return 0.6 + (typeof diff === 'number' ? diff : 0.5) * 1.0; // 0.6 .. 1.6
 }
 
 // Trees scattered around the track: rejected when too close to the road or
 // inside (or next to) the water body. Uses the same nearest-point query as
 // gameplay, so "clear of the road" means exactly what it does in-game.
-function makeTrees(cl, sections, water, rnd) {
+function makeDecor(cl, sections, water, rnd, density = 0.5, biomes = null) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const p of cl.pts) {
     x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y);
     x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y);
   }
   const M = 750;
+  const count = Math.round(24 + density * (64 - 24)); // 24..64 by decoration density
   const trees = [];
   let guard = 0;
-  while (trees.length < 60 && guard++ < 3000) {
+  while (trees.length < count && guard++ < 3000) {
     const x = lerp(x0 - M, x1 + M, rnd());
     const y = lerp(y0 - M, y1 + M, rnd());
     const info = trackInfoAt(cl, sections, x, y);
     if (info.dist < info.section.width / 2 + 90) continue; // keep clear of the road
     if (x > water.x - 50 && x < water.x + water.w + 50 &&
         y > water.y - 50 && y < water.y + water.h + 50) continue; // not in the water
-    trees.push([x, y, 20 + rnd() * 14, Math.floor(rnd() * 3)]); // 4th: sprite variant
+    // 4th: sprite variant, 5th: biome owning this arc-length (or null classic)
+    const biome = biomes ? biomeAt(biomes, info.s, cl.total) : null;
+    trees.push([x, y, 20 + rnd() * 14, Math.floor(rnd() * 3), biome]);
   }
   return trees;
 }
@@ -290,9 +317,25 @@ function drawScene(ctx, world, vw, vh) {
     x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y);
   }
   const m = Math.max(900, Math.hypot(vw || 1920, vh || 1080) / 2 + 400);
-  // grass field: the 8-bit tile once loaded, else the flat fallback color
-  ctx.fillStyle = grassStyle('#3f7d3a');
+  // grass field: the biome tile (or classic) once loaded, else the flat fallback color
+  ctx.fillStyle = grassStyle('#3f7d3a', world.biome && world.biome[0]);
   ctx.fillRect(x0 - m, y0 - m, (x1 - x0) + 2 * m, (y1 - y0) + 2 * m);
+
+  // chained biomes: paint each subsequent biome's ground over its track range.
+  if (world.ranges && world.ranges.length > 1) {
+    for (let i = 1; i < world.ranges.length; i++) {
+      const range = world.ranges[i];
+      const lo = Math.max(0, range.s0 - 90);
+      const hi = Math.min(world.cl.total, range.s1 + 90);
+      const pts = chunkPoints(world.cl, lo, hi);
+      if (pts.length < 2) continue;
+      ctx.lineCap = 'butt';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = grassStyle('#3f7d3a', range.biome);
+      ctx.lineWidth = 1350;
+      strokePath(ctx, pts);
+    }
+  }
 
   // water under the bridge
   const { water } = world;
@@ -330,7 +373,9 @@ function drawScene(ctx, world, vw, vh) {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     // asphalt sections wear the texture; tunnel road and wooden bridge stay flat
-    ctx.strokeStyle = (chunk.name === 'OPEN' || chunk.name === 'FINISH') ? roadStyle(chunk.color) : chunk.color;
+    ctx.strokeStyle = (chunk.name === 'OPEN' || chunk.name === 'FINISH')
+      ? roadStyle(chunk.color, world.biome ? biomeAt(world.biome, (chunk.from + Math.min(chunk.to, world.cl.total)) / 2, world.cl.total) : null)
+      : chunk.color;
     ctx.lineWidth = chunk.width;
     strokePath(ctx, chunk.pts);
     // dashed center line
@@ -373,7 +418,7 @@ function drawScene(ctx, world, vw, vh) {
   }
 
   // scenery (no collision)
-  drawTrees(ctx, world.trees);
+  drawDecor(ctx, world.trees);
 
   // section labels (placed relative to each section's midpoint)
   const put = (text, s, offset) => {
@@ -423,6 +468,7 @@ function buildClassicWorld(opts) {
 
   return {
     seed: 0, cl, sections, chunks, obstacles, water, tunnelCenter, trees,
+    biome: null, config: null,
     finishS: FINISH_S, startLineS: opts.startLineS ?? START_LINE_S,
 
     carStart() {
@@ -447,7 +493,15 @@ function buildClassicWorld(opts) {
 // A random track derived from its seed. opts: {widthFactor, startLineS}.
 function buildGeneratedWorld(seed, opts) {
   const f = opts.widthFactor ?? 1;
-  const { waypoints, fracs } = generateTrack(seed);
+  const config = opts.config || null;
+  const trackOpts = config
+    ? {
+        targetLength: config.length,
+        minRadius: circuitgenMinRadius(config.difficulty),
+        maxTurnScale: circuitgenMaxTurn(config.difficulty),
+      }
+    : {};
+  const { waypoints, fracs } = generateTrack(seed, trackOpts);
   const cl = buildCenterline(waypoints);
   const total = cl.total;
   const t0 = total * fracs.tunnelStart;
@@ -463,13 +517,17 @@ function buildGeneratedWorld(seed, opts) {
 
   // A second RNG stream so the dressing is decorrelated from the walk itself.
   const rnd = mulberry32(seed ^ 0x9e3779b9);
-  const obstacles = makeObstacles(cl, sections, rnd);
+  const obstacles = makeObstacles(cl, sections, rnd, worldObstacleDensity(opts));
   const water = makeWater(chunks);
   const tunnelCenter = pointAt(cl, (t0 + t1) / 2);
-  const trees = makeTrees(cl, sections, water, rnd);
+  const ranges = config ? chainRanges(config.biomes, total) : null;
+  const trees = makeDecor(cl, sections, water, rnd, worldDecorDensity(opts), config ? config.biomes : null);
 
   return {
     seed, cl, sections, chunks, obstacles, water, tunnelCenter, trees,
+    biome: config ? config.biomes : null,
+    ranges,
+    config,
     finishS: total - 300, startLineS: opts.startLineS ?? START_LINE_S,
 
     carStart() {
