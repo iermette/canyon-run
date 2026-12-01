@@ -9,6 +9,7 @@ import {
 } from '../src/families.js';
 import { VEHICLES } from '../src/vehicles.js';
 import { circuitKey, circuitLabel, fmtTime, RecordsStore } from '../src/records.js';
+import { CircuitMenu } from '../src/circuitmenu.js';
 
 let fails = 0;
 function ok(cond, msg) {
@@ -228,6 +229,27 @@ function ok(cond, msg) {
   const s2 = new RecordsStore(shim, 'test.key');
   ok(s2.get('kc').length === 1 && s2.get('kc')[0].name === 'Ann' && s2.get('kc')[0].time === 12.3,
     'storage-backed store persists across rebuilds (localStorage shape)');
+}
+
+// ---- Circuit menu records render (regression: the 1-record freeze) ----
+// After the first race on a circuit the menu opens with exactly 1 record. The
+// records loop once indexed recs[0..1] unconditionally: recs[1] undefined ->
+// throw in draw() -> dead RAF chain -> total game freeze. Every count 0..5
+// must draw without throwing.
+{
+  const noop = () => {};
+  const ctx = new Proxy({}, {
+    get: (t, k) => (k in t ? t[k] : noop),
+    set: (t, k, v) => { t[k] = v; return true; },
+  });
+  const menu = new CircuitMenu();
+  menu.setMode('solo');
+  menu.setDecider(true, 0);
+  for (const n of [0, 1, 2, 3, 5]) {
+    menu.setRecords(Array.from({ length: n }, (_, i) => ({ name: `P${i}`, time: 10 + i, date: '2026-12-01' })));
+    menu.draw(ctx, 1600, 900);
+  }
+  ok(true, 'circuit menu draws with 0..5 records (1-record regression)');
 }
 
 if (fails) { console.log(`\nFEATURES: ${fails} checks failed`); process.exit(1); }

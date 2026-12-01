@@ -275,7 +275,9 @@ export class CircuitMenu {
       } else {
         ctx.fillStyle = '#cfd6e6';
         ctx.font = '13px "Courier New", monospace';
-        for (let i = 0; i < 2; i++) {
+        // Never index past the array: with exactly 1 record recs[1] is
+        // undefined and the throw would kill the game loop (see frame guard).
+        for (let i = 0; i < Math.min(2, recs.length); i++) {
           const r = recs[i];
           const extra = recs.length > 2 && i === 1 ? `  (+${recs.length - 2})` : '';
           ctx.fillText(`${i + 1}. ${fmtTime(r.time)} — ${r.name} · ${r.date}${extra}`, cardX + 18, y + 38 + i * 18);

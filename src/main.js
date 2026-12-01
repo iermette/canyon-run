@@ -321,10 +321,23 @@ window.__canyonRun = {
 
 let last = performance.now();
 
+// Game loop: a throw inside a screen's update/render must not freeze the whole
+// game — a dead RAF chain means nothing (not even the keyboard) ever responds
+// again. The body is guarded: the error is logged and the loop keeps running.
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); // clamp big hitches
   last = now;
+  try {
+    frameBody(now, dt);
+  } catch (err) {
+    console.error('[Canyon Run] frame error:', err);
+  } finally {
+    input.endFrame(); // consume this frame's keys even when the body threw
+  }
+  requestAnimationFrame(frame);
+}
 
+function frameBody(now, dt) {
   // ---- update ----
   if (phase === 'garage') {
     const action = garage.update(input);
@@ -450,7 +463,6 @@ function frame(now) {
   }
 
   camera.update(dt, car);
-  input.endFrame();
 
   // ---- render ----
   const w = canvas.width / dpr;
@@ -490,8 +502,6 @@ function frame(now) {
       drawSoloRecords(ctx, w, h, soloRecords.get(circuitKey(soloConfig)), soloNewRecord);
     }
   }
-
-  requestAnimationFrame(frame);
 }
 
 // ---- synchronized round end: overlays -----------------------------------------
