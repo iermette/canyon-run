@@ -1,5 +1,6 @@
 import { createWorld, pointAt, placeOnTrack } from './world.js';
 import { Car } from './car.js';
+import { DriftFX } from './driftfx.js';
 import { Camera } from './camera.js';
 import { Input } from './input.js';
 import { getHitObstacle, isOffTrack, waterContact } from './collision.js';
@@ -191,6 +192,7 @@ net.on('records', (m) => {
 // ---- game objects -------------------------------------------------------------
 let world = createWorld(); // fresh random track on load (createWorld(0) = classic)
 const car = new Car(world);
+const driftFX = new DriftFX(); // tire smoke + skid marks (local player only)
 const camera = new Camera();
 camera.snapTo(car.x, car.y);
 const input = new Input();
@@ -274,6 +276,7 @@ function startRace() {
   soloRecordLogged = false;
   car.setVehicle(garage.selected);
   car.resetNOS(); // fresh NOS packs each race (point 2)
+  driftFX.reset();
   phase = 'countdown';
   gameState.reset(); // local checkered countdown, then GO
   camera.snapTo(car.x, car.y);
@@ -282,6 +285,7 @@ function startRace() {
 function toGarage() {
   phase = 'garage';
   car.reset();
+  driftFX.reset();
   gameState.reset();
   camera.snapTo(car.x, car.y);
 }
@@ -291,6 +295,7 @@ function switchWorld(next) {
   world = next;
   car.world = next;
   car.reset();
+  driftFX.reset(); // marks live in the old track's coordinates
   camera.snapTo(car.x, car.y);
   gameState.reset();
 }
@@ -377,6 +382,7 @@ function frameBody(now, dt) {
       const preDrink = waterContact(car, world);
       const surface = preDrink.wet > 0 ? 'water' : (isOffTrack(surfInfo) ? 'grass' : 'track');
       car.update(dt, { ...input.readDrive(), turbo }, surface);
+      driftFX.update(car, dt); // smoke + skid marks follow the slide
       const hit = getHitObstacle(car, world.obstacles);
       const drink = hit ? { wet: 0, sunk: false } : waterContact(car, world);
       if (hit) {
@@ -472,8 +478,10 @@ function frameBody(now, dt) {
 
   camera.apply(ctx, w, h); // world space: car stays (near) centered
   world.draw(ctx, w, h);
+  driftFX.drawMarks(ctx); // rubber lines UNDER the cars
   if (phase !== 'garage' && phase !== 'circuit') remotes.draw(ctx, now);
   car.draw(ctx);
+  driftFX.drawSmoke(ctx); // smoke OVER the car, for depth
   gameState.drawImpactFx(ctx, now); // crash ring, or the plouf! over the sinking car
   camera.restore(ctx);     // back to screen space
 

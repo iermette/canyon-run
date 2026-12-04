@@ -23,7 +23,21 @@ const A_MAX      = 360;     // lateral-grip limit (u/s²) for a full-grip car �
                             // set so a mid-grip car turns clean (front wheels) up to
                             // ~80% of its top speed, then the rear breaks on flat-out turns
 const MAX_SLIP   = 0.35;    // slip angle (rad) per unit of excess lateral force
-export { GRIP_SPEED, ALIGN_BASE, GRIP_HOLD, A_MAX, MAX_SLIP };
+// ---- drift feel: the mastery loop ----
+// Scrub: sliding bleeds speed proportional to the slip angle, so a drift costs
+// momentum — manage it with throttle/counter-steer instead of getting it free.
+const SLIP_SCRUB   = 0.6;   // fraction of speed lost per second at full MAX_SLIP
+// Recovery asymmetry: decay toward a smaller slip is slower than the breakaway
+// build-up, so once the rear lets go the slide persists with inertia (heavy,
+// not icy) until the player manages it.
+const RECOVER_MULT  = 0.6;
+// Counter-steer catch: steering against the slide bleeds it off COUNTER_CATCH×
+// faster — opposite lock is the drift-control skill, not a no-op.
+const COUNTER_CATCH = 3.0;
+// Below this |slip| the counter rule stops applying, so normal dynamics take
+// over and a fresh slide can build in the steered direction (the hand-off).
+const SLIP_CATCH_EPS = 0.05;
+export { GRIP_SPEED, ALIGN_BASE, GRIP_HOLD, A_MAX, MAX_SLIP, SLIP_SCRUB, RECOVER_MULT, COUNTER_CATCH, SLIP_CATCH_EPS };
 
 // ---- surface friction + braking load transfer (Sornette, exotype60) ----
 // Option B: a traction coefficient f per surface. It scales ALL forces that
@@ -97,6 +111,9 @@ export class Car {
     const nos = this.nos.active; // NOS injection firing (see nos.js)
     const braking = drive.throttle < 0 && this.speed > 5; // forward + brake
     const friction = surfaceFriction(surface);
+    // Callers may omit steer (tests, AI): normalize once so undefined/NaN can
+    // never leak into the slip model or the speed scrub below.
+    const steer = Number.isFinite(drive.steer) ? drive.steer : 0;
 
     // ---- longitudinal (NOS multiplies the acceleration, point 2) ----
     const accelMult = (turbo ? TURBO_ACCEL_MULT : 1) * (nos ? NOS_ACCEL_MULT : 1);
@@ -115,13 +132,21 @@ export class Car {
     if (this.speed > cap) this.speed = cap;
     else this.speed = clamp(this.speed, s.reverseMax, cap);
 
+    // Drift costs momentum: the slide scrubs speed proportional to the slip
+    // angle. This is the mastery loop — hold a big drift and pay for it in
+    // speed; lift or counter-steer to keep the angle cheap.
+    if (this.speed !== 0) {
+      const scrub = SLIP_SCRUB * Math.min(1, Math.abs(this.slip) / MAX_SLIP);
+      this.speed -= this.speed * scrub * dt;
+    }
+
     // ---- steering: the front is always controllable (point 5) ----
     // The heading rotates with the wheel. There is no "steering loss" — the
     // slide is the rear breaking loose (velAngle lagging the heading), not a
     // loss of front authority. The low-speed ramp makes steering bite as the
     // car picks up speed; NOS still locks the wheel for a straight boost line.
     const grip = clamp(Math.abs(this.speed) / GRIP_SPEED, 0, 1) * (this.speed < 0 ? -1 : 1);
-    this.angle += drive.steer * s.turnRate * grip * (nos ? NOS_STEER_MULT : 1) * dt;
+    this.angle += steer * s.turnRate * grip * (nos ? NOS_STEER_MULT : 1) * dt;
 
     // ---- drift: clean turning first, then the centrifugal force breaks the rear ----
     // The lateral force the turn demands (speed × steering rate) is compared to
@@ -134,14 +159,24 @@ export class Car {
     //   · the speed           — the faster you go, the more force the turn demands
     // Lift off and the grip is restored — the car re-grips and straightens.
     const throttle = Math.max(0, drive.throttle || 0);
-    const steerRate = Math.abs(drive.steer) * s.turnRate * Math.abs(grip);
+    const steerRate = Math.abs(steer) * s.turnRate * Math.abs(grip);
     const aDemand = Math.abs(this.speed) * steerRate;                       // u/s² — centrifugal force
     // Option B: surface friction scales the grip; Option A: braking unloads the
     // rear, shrinking the lateral budget so the rear breaks loose in the turn.
     const aAvail = A_MAX * (s.grip || 0.7) * friction * (1 - 0.4 * throttle) * (braking ? BRAKE_GRIP_MULT : 1);  // u/s² — lateral grip
     const excess = Math.min(3, Math.max(0, (aDemand - aAvail) / aAvail));  // 0 = clean, >0 = drifting
-    const targetSlip = excess * MAX_SLIP * (drive.steer >= 0 ? 1 : -1);
-    const alignRate = ALIGN_BASE * (s.grip || 0.7) * clamp(GRIP_HOLD / Math.max(this.speed, 1), 0, 1);
+    let targetSlip = excess * MAX_SLIP * (steer >= 0 ? 1 : -1);
+    // Counter-steer catch: opposite lock against a significant slide pulls the
+    // slip toward straight at COUNTER_CATCH× rate — that is the drift-control
+    // skill. Once caught (|slip| under SLIP_CATCH_EPS) normal dynamics take
+    // over and a fresh slide can build in the steered direction.
+    const counter = steer !== 0 && Math.abs(this.slip) > SLIP_CATCH_EPS && this.slip * steer < 0;
+    if (counter) targetSlip = 0;
+    let alignRate = ALIGN_BASE * (s.grip || 0.7) * clamp(GRIP_HOLD / Math.max(this.speed, 1), 0, 1);
+    // Asymmetric feel: recovering toward a smaller slip is slower than the
+    // breakaway build-up — the slide persists until the player manages it.
+    if (Math.abs(targetSlip) < Math.abs(this.slip)) alignRate *= RECOVER_MULT;
+    if (counter) alignRate *= COUNTER_CATCH;
     // The slip angle is a state variable: it eases toward the target. In clean
     // turning the target is 0, so the velocity tracks the nose exactly — no slide.
     // In drift the target is the excess-based slip, so the rear breaks out.

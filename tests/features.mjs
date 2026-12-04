@@ -85,6 +85,48 @@ function ok(cond, msg) {
   ok(Math.abs(s) < 0.15, `re-grips when you lift off (0.3 rad -> ${deg(Math.abs(s))})`);
 }
 
+// ---- Drift feel: the mastery loop — a drift costs speed, the slide has inertia,
+//      and counter-steer catches it (then hands off to an opposite slide).
+{
+  const world = { carStart: () => ({ x: 0, y: 0, angle: 0 }) };
+  const lo = VEHICLES.reduce((a, b) => (b.stats.grip < a.stats.grip ? b : a));
+  const dt = 0.016;
+
+  // A drift costs momentum: same power from the same speed, holding full steer
+  // ends slower than going straight (the slip scrubs speed).
+  function runSpeed(steer, steps) {
+    const car = new Car(world, lo);
+    car.angle = 0; car.velAngle = 0; car.speed = 280;
+    for (let i = 0; i < steps; i++) car.update(dt, { throttle: 1, steer });
+    return Math.abs(car.speed);
+  }
+  const vStraight = runSpeed(0, 30);
+  const vDrift = runSpeed(1, 30);
+  ok(vDrift < vStraight * 0.98,
+     `drifting costs speed (${vDrift.toFixed(1)} < straight ${vStraight.toFixed(1)})`);
+
+  // Build a steady slide at full power, then compare the decay: passive release
+  // vs counter-steer — opposite lock must catch it faster.
+  function buildSlip(steps) {
+    const car = new Car(world, lo);
+    car.angle = 0; car.velAngle = 0;
+    for (let i = 0; i < steps; i++) { car.update(dt, { throttle: 1, steer: 1 }); car.speed = 280; }
+    return car;
+  }
+  const passive = buildSlip(300);
+  const countered = buildSlip(300);
+  for (let i = 0; i < 15; i++) { passive.update(dt, { throttle: 0, steer: 0 }); passive.speed = 280; }
+  for (let i = 0; i < 15; i++) { countered.update(dt, { throttle: 0, steer: -1 }); countered.speed = 280; }
+  ok(Math.abs(countered.slip) < Math.abs(passive.slip) * 0.8,
+     `counter-steer catches faster (${Math.abs(countered.slip).toFixed(3)} < ${Math.abs(passive.slip).toFixed(3)})`);
+
+  // Hand-off: holding opposite lock long enough flips the slide to the other side
+  // — catching a drift is what lets you lead the car into a new one.
+  for (let i = 0; i < 150; i++) { countered.update(dt, { throttle: 1, steer: -1 }); countered.speed = 280; }
+  ok(countered.slip < -0.15,
+     `opposite lock hands off to an opposite slide (${countered.slip.toFixed(3)} rad)`);
+}
+
 // ---- Surface friction + braking load transfer (Sornette, exotype60) ----
 // Option B: a per-surface traction coefficient f scales accel, braking and
 // lateral grip. Option A: braking transfers weight forward and unloads the
