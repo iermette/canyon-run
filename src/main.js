@@ -71,7 +71,7 @@ net.on('disconnect', () => {
 
 net.on('lobby', (m) => {
   if (phase === 'scoring') { phase = 'garage'; scoreData = null; } // "next": back to the menu
-  if (phase !== 'garage') return; // ignore lobby updates mid-round
+  if (phase !== 'garage' && phase !== 'intro') return; // ignore lobby updates mid-round
   myId = m.you;
   finishedTimes.clear();
   remotes.clear();
@@ -93,7 +93,7 @@ net.on('lobby', (m) => {
 net.on('family', (m) => {
   // Shared family draw (point 1): the server drew ONE family for the whole room.
   // Apply it — spins the wheel to it, locks the picker, and stops re-requesting.
-  if (phase !== 'garage' || typeof m.id !== 'number') return;
+  if ((phase !== 'garage' && phase !== 'intro') || typeof m.id !== 'number') return;
   garage.applyFamily(m.id);
 });
 
@@ -198,7 +198,12 @@ camera.snapTo(car.x, car.y);
 const input = new Input();
 const gameState = new GameState(car);
 
-let phase = 'garage'; // garage -> countdown -> racing -> ending -> scoring
+// Intro screen (Power Drift key art, generated with ComfyUI): shown on load
+// until any key or click. Falls back to a plain dark screen if the PNG is missing.
+const introImg = new Image();
+introImg.src = 'assets/intro.png';
+
+let phase = 'intro'; // intro -> garage -> countdown -> racing -> ending -> scoring
 let waterWarn = false; // one wheel is already in the drink (HUD hint)
 let turboState = null; // null | 'ready' | 'on' (HUD hint, see turbo.js)
 // Synchronized round end (mp): grace deadline, 3-2-1 deadline, scoreboard data.
@@ -210,6 +215,7 @@ tryConnect();
 // Mouse picking in the garage: the canvas is fullscreen, so client coords are
 // already the screen-space coords the garage draws its cards in.
 canvas.addEventListener('click', (e) => {
+  if (phase === 'intro') { dismissIntro(); return; }
   if (phase === 'scoring') { net.send({ t: 'next' }); return; } // "Suivant": back to the menu
   if (phase === 'circuit') { dispatchCircuitAction(circuitMenu.handleClick(e.clientX, e.clientY)); return; }
   if (phase !== 'garage' || !garage.nameDone) return;
@@ -347,7 +353,9 @@ function frame(now) {
 
 function frameBody(now, dt) {
   // ---- update ----
-  if (phase === 'garage') {
+  if (phase === 'intro') {
+    if (input.pressed.size > 0) dismissIntro(); // any key skips the intro
+  } else if (phase === 'garage') {
     const action = garage.update(input);
     if (action === 'name') {
       // Tell the room our name so other players see it (queued until connected).
@@ -479,6 +487,8 @@ function frameBody(now, dt) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
 
+  if (phase === 'intro') { drawIntroScreen(ctx, w, h, now); return; }
+
   camera.apply(ctx, w, h); // world space: car stays (near) centered
   world.draw(ctx, w, h);
   driftFX.drawMarks(ctx); // rubber lines UNDER the cars
@@ -515,6 +525,56 @@ function frameBody(now, dt) {
   }
 }
 
+// ---- intro screen -----------------------------------------------------------------
+
+function dismissIntro() { phase = 'garage'; }
+
+// Power Drift title screen: the ComfyUI key art (assets/intro.png) cover-fitted,
+// darkened, with the game title over it. Any key or click dismisses it into the
+// garage. If the image is missing the screen still works (dark bg + text).
+function drawIntroScreen(ctx, w, h, now) {
+  ctx.save();
+  ctx.fillStyle = '#0a0c10';
+  ctx.fillRect(0, 0, w, h);
+  const img = introImg;
+  if (img.complete && img.naturalWidth > 0) {
+    // cover fit: scale to fill the viewport, center-crop the overflow
+    const s = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+    const dw = img.naturalWidth * s, dh = img.naturalHeight * s;
+    ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+  }
+  // dark scrim so the title reads on any art
+  ctx.fillStyle = 'rgba(6,8,12,0.5)';
+  ctx.fillRect(0, 0, w, h);
+  const grad = ctx.createLinearGradient(0, h * 0.55, 0, h);
+  grad.addColorStop(0, 'rgba(6,8,12,0)');
+  grad.addColorStop(1, 'rgba(6,8,12,0.85)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, h * 0.55, w, h * 0.45);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  // Title: the game's amber accent (#f5a623), Courier identity like the HUD.
+  const ts = Math.min(w * 0.115, h * 0.24, 150);
+  ctx.font = `bold ${ts}px "Courier New", monospace`;
+  ctx.lineWidth = Math.max(4, ts * 0.06);
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+  ctx.strokeText('POWER DRIFT', w / 2, h * 0.40);
+  ctx.fillStyle = '#f5a623';
+  ctx.fillText('POWER DRIFT', w / 2, h * 0.40);
+  // Tagline
+  ctx.font = `bold ${Math.max(14, ts * 0.17)}px "Courier New", monospace`;
+  ctx.fillStyle = '#cfd6e6';
+  ctx.fillText('D R I F T   ·   N I T R O   ·   C A N Y O N', w / 2, h * 0.40 + ts * 0.78);
+  // Pulsing hint
+  ctx.globalAlpha = 0.55 + 0.45 * Math.sin(now / 320);
+  ctx.font = `bold ${Math.max(13, ts * 0.15)}px "Courier New", monospace`;
+  ctx.fillStyle = '#ffd23e';
+  ctx.fillText('APPUIE SUR UNE TOUCHE OU CLIQUE POUR JOUER', w / 2, h - Math.max(48, h * 0.09));
+  ctx.restore();
+}
+
 // ---- synchronized round end: overlays -----------------------------------------
 
 // Grace countdown (phase 'racing', after the first finish): "la manche se termine
@@ -543,11 +603,13 @@ function drawEndingOverlay(ctx, w, h, endingAt, now) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#f5a623';
-  ctx.font = `bold ${Math.min(w, h) * 0.42}px "Courier New", monospace`;
+  // Capped like the intro title: the digit must stay readable, not fill the screen.
+  const fs = Math.min(Math.min(w, h) * 0.42, 150);
+  ctx.font = `bold ${fs}px "Courier New", monospace`;
   ctx.fillText(n > 0 ? String(n) : 'GO !', w / 2, h / 2);
   ctx.font = 'bold 18px "Courier New", monospace';
   ctx.fillStyle = '#cfd6e6';
-  ctx.fillText('La manche se termine…', w / 2, h / 2 + Math.min(w, h) * 0.28);
+  ctx.fillText('La manche se termine…', w / 2, h / 2 + fs * 0.85);
   ctx.restore();
 }
 
