@@ -21,11 +21,11 @@ export class DriftFX {
   update(car, dt) {
     if (!(dt > 0)) return;
     const drifting = car.drift > DRIFT_MIN && Math.abs(car.speed) > SPEED_MIN;
-    const rear = car.rearWheels(); // [[x,y] ×4: FL, FR, RL, RR] — indices 2&3 are the rear axle
+    const rear = car.rearWheels(); // [[x,y] ×2: RL, RR] — the rear axle pair
 
     // ---- skid marks: one segment per rear wheel while sliding ----
     if (drifting && this._lastRear) {
-      for (const i of [2, 3]) {
+      for (const i of [0, 1]) {
         const a = this._lastRear[i], b = rear[i];
         const dx = b[0] - a[0], dy = b[1] - a[1];
         if (dx * dx + dy * dy > 4) { // skip sub-2px jitter segments
@@ -44,7 +44,7 @@ export class DriftFX {
       while (this._spawnAcc >= 1) {
         this._spawnAcc -= 1;
         if (this.smoke.length >= SMOKE_MAX) break;
-        const w = rear[2 + ((Math.random() * 2) | 0)]; // one of the two rear wheels
+        const w = rear[(Math.random() * 2) | 0]; // one of the two rear wheels
         const sp = 15 + Math.random() * 35;            // drifts back along travel
         this.smoke.push({
           x: w[0] + (Math.random() - 0.5) * 8,

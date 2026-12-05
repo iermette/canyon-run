@@ -322,6 +322,8 @@ window.__canyonRun = {
   get world() { return world; },
   get car() { return car; },
   get remotes() { return remotes; },
+  get phase() { return phase; },
+  get gsState() { return gameState.state; },
 };
 
 let last = performance.now();
