@@ -21,15 +21,15 @@ export class DriftFX {
   update(car, dt) {
     if (!(dt > 0)) return;
     const drifting = car.drift > DRIFT_MIN && Math.abs(car.speed) > SPEED_MIN;
-    const rear = car.rearWheels(); // [[x,y] ×2: RL, RR] — the rear axle pair
+    const rear = car.rearWheels(); // [{x,y} ×2: RL, RR] — the rear axle pair
 
     // ---- skid marks: one segment per rear wheel while sliding ----
     if (drifting && this._lastRear) {
       for (const i of [0, 1]) {
         const a = this._lastRear[i], b = rear[i];
-        const dx = b[0] - a[0], dy = b[1] - a[1];
+        const dx = b.x - a.x, dy = b.y - a.y;
         if (dx * dx + dy * dy > 4) { // skip sub-2px jitter segments
-          this.marks.push({ x1: a[0], y1: a[1], x2: b[0], y2: b[1], age: 0 });
+          this.marks.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, age: 0 });
         }
       }
       while (this.marks.length > MARK_MAX) this.marks.shift();
@@ -47,8 +47,8 @@ export class DriftFX {
         const w = rear[(Math.random() * 2) | 0]; // one of the two rear wheels
         const sp = 15 + Math.random() * 35;            // drifts back along travel
         this.smoke.push({
-          x: w[0] + (Math.random() - 0.5) * 8,
-          y: w[1] + (Math.random() - 0.5) * 8,
+          x: w.x + (Math.random() - 0.5) * 8,
+          y: w.y + (Math.random() - 0.5) * 8,
           vx: -bx * sp + (Math.random() - 0.5) * 30,
           vy: -by * sp + (Math.random() - 0.5) * 30,
           r: 3 + Math.random() * 4,
@@ -89,13 +89,13 @@ export class DriftFX {
     if (!n) return;
     ctx.save();
     ctx.lineCap = 'round';
-    ctx.lineWidth = 3.5;
-    ctx.fillStyle = '#171210';
+    ctx.lineWidth = 4.5;
+    ctx.strokeStyle = '#171210'; // rubber: dark lines on the road
     for (let i = 0; i < n; i++) {
       const m = this.marks[i];
       const a = 1 - m.age / MARK_LIFE;
       if (a <= 0) continue;
-      ctx.globalAlpha = a * 0.5;
+      ctx.globalAlpha = a * 0.65;
       ctx.beginPath();
       ctx.moveTo(m.x1, m.y1);
       ctx.lineTo(m.x2, m.y2);

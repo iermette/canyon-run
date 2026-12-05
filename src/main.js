@@ -324,6 +324,7 @@ window.__canyonRun = {
   get remotes() { return remotes; },
   get phase() { return phase; },
   get gsState() { return gameState.state; },
+  get driftFX() { return driftFX; },
 };
 
 let last = performance.now();

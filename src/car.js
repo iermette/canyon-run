@@ -17,7 +17,7 @@ const GRIP_SPEED = 140;     // steering starts biting at this speed (low-speed r
 // the rear breaks loose and the slip angle grows with the excess. Throttle
 // lowers the grip (more power, more slide); lifting off restores it and the
 // car re-grips. A low-grip car hits the limit sooner and slides wide.
-const ALIGN_BASE = 8;       // snap-back rate (1/s) at full grip
+const ALIGN_BASE = 14;      // snap-back rate (1/s) at full grip — snappy, competition pace
 const GRIP_HOLD  = 200;     // above this speed the car starts to lose lateral grip
 const A_MAX      = 360;     // lateral-grip limit (u/s²) for a full-grip car —
                             // set so a mid-grip car turns clean (front wheels) up to
@@ -30,7 +30,7 @@ const SLIP_SCRUB   = 0.6;   // fraction of speed lost per second at full MAX_SLI
 // Recovery asymmetry: decay toward a smaller slip is slower than the breakaway
 // build-up, so once the rear lets go the slide persists with inertia (heavy,
 // not icy) until the player manages it.
-const RECOVER_MULT  = 0.6;
+const RECOVER_MULT  = 0.75;
 // Counter-steer catch: steering against the slide bleeds it off COUNTER_CATCH×
 // faster — opposite lock is the drift-control skill, not a no-op.
 const COUNTER_CATCH = 3.0;
@@ -164,7 +164,10 @@ export class Car {
     // Option B: surface friction scales the grip; Option A: braking unloads the
     // rear, shrinking the lateral budget so the rear breaks loose in the turn.
     const aAvail = A_MAX * (s.grip || 0.7) * friction * (1 - 0.4 * throttle) * (braking ? BRAKE_GRIP_MULT : 1);  // u/s² — lateral grip
-    const excess = Math.min(3, Math.max(0, (aDemand - aAvail) / aAvail));  // 0 = clean, >0 = drifting
+    // Doseable: slip scales with the excess up to MAX_SLIP, then FLATS — the
+    // slide never runs away past a controllable angle (the old min(3,…) let
+    // low-grip cars pin at ~60° of slip = ice, uncontrollable).
+    const excess = Math.min(1, Math.max(0, (aDemand - aAvail) / aAvail));  // 0 = clean, 1 = full slide
     let targetSlip = excess * MAX_SLIP * (steer >= 0 ? 1 : -1);
     // Counter-steer catch: opposite lock against a significant slide pulls the
     // slip toward straight at COUNTER_CATCH× rate — that is the drift-control
