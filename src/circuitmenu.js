@@ -164,18 +164,21 @@ export class CircuitMenu {
   // ---- mouse ---------------------------------------------------------------------
 
   handleClick(x, y) {
+    // Priority: buttons first (confirm/back/randomize), then fields, then value arrows.
     for (const zone of this.hitZones) {
-      if (x >= zone.x && x <= zone.x + zone.w && y >= zone.y && y <= zone.y + zone.h) {
-        if (zone.type === 'back') return 'back';
-        if (zone.type === 'confirm') return this.editable ? 'confirm' : null;
-        if (zone.type === 'randomize') return this.editable ? 'randomize' : null;
-        if (zone.type === 'field') {
-          this.cursor = zone.index;
-          return null;
-        }
-        if (zone.type === 'value' && this.editable) {
-          return this._adjust(zone.field, zone.dir);
-        }
+      if (zone.type === 'back' && x >= zone.x && x <= zone.x + zone.w && y >= zone.y && y <= zone.y + zone.h) return 'back';
+      if (zone.type === 'confirm' && this.editable && x >= zone.x && x <= zone.x + zone.w && y >= zone.y && y <= zone.y + zone.h) return 'confirm';
+      if (zone.type === 'randomize' && this.editable && x >= zone.x && x <= zone.x + zone.w && y >= zone.y && y <= zone.y + zone.h) return 'randomize';
+    }
+    for (const zone of this.hitZones) {
+      if (zone.type === 'field' && x >= zone.x && x <= zone.x + zone.w && y >= zone.y && y <= zone.y + zone.h) {
+        this.cursor = zone.index;
+        return null;
+      }
+    }
+    for (const zone of this.hitZones) {
+      if (zone.type === 'value' && this.editable && x >= zone.x && x <= zone.x + zone.w && y >= zone.y && y <= zone.y + zone.h) {
+        return this._adjust(zone.field, zone.dir);
       }
     }
     return null;
@@ -223,12 +226,13 @@ export class CircuitMenu {
     ctx.font = '13px "Courier New", monospace';
     ctx.fillText(this.editable ? 'choisis le circuit à partir des réglages' : 'choix en cours par le maître du circuit', w / 2, titleY + 22);
 
-    // Field cards
+    // Field cards. On short screens (phone landscape) the fixed 74px cards
+    // overflow past the bottom — compact them so everything fits.
     const cardW = Math.min(520, w * 0.62);
     const cardX = (w - cardW) / 2;
     const cardY = titleY + 42;
-    const fieldH = 74;
-    const gap = 10;
+    const fieldH = h < 560 ? 52 : 74;
+    const gap = h < 560 ? 6 : 10;
 
     for (let i = 0; i < FIELDS.length; i++) {
       const y = cardY + i * (fieldH + gap);
@@ -285,8 +289,10 @@ export class CircuitMenu {
       }
     }
 
-    // Buttons: randomize (solo + decider), back, confirm
-    const btnY = cardY + (FIELDS.length + 1) * (fieldH + gap) + 14;
+    // Buttons: randomize (solo + decider), back, confirm. Anchored to the
+    // bottom of the screen on short viewports so they are always reachable.
+    const flowBtnY = cardY + (FIELDS.length + 1) * (fieldH + gap) + 14;
+    const btnY = Math.min(flowBtnY, h - 58);
     if (this.editable) {
       const randBtn = { x: cardX, y: btnY, w: 140, h: 44 };
       ctx.fillStyle = 'rgba(255,255,255,0.06)';

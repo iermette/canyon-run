@@ -97,13 +97,17 @@ export class GameState {
     }
   }
 
-  drawHUD(ctx, w, h, sectionName, offTrack, trackLabel, vehicleLabel, posLabel, inDrink = false, turboState = null) {
+  drawHUD(ctx, w, h, sectionName, offTrack, trackLabel, vehicleLabel, posLabel, inDrink = false, turboState = null, touchMode = false) {
     ctx.save();
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
+    // Touch mode shows no control hints: the on-screen buttons are labelled and
+    // self-explanatory, and two hint lines never fit a phone-width screen.
     const lines = [
-      'Controls: W/Up gas - S/Down brake/reverse',
-      'A/D or Left/Right steer · Space turbo · F NOS · X/C/V lights · N new · T classic · G garage',
+      ...(touchMode ? [] : [
+        'Controls: W/Up gas - S/Down brake/reverse',
+        'A/D or Left/Right steer · Space turbo · F NOS · X/C/V lights · N new · T classic · G garage',
+      ]),
       `TIME ${this.time.toFixed(1)}s   SECTION ${sectionName}${trackLabel ? `   TRACK ${trackLabel}` : ''}${vehicleLabel ? `   VEHICLE ${vehicleLabel}` : ''}${posLabel ? `   ${posLabel}` : ''}`, 
     ];
     // warnings get their own colour (the drink one outranks plain off-track)
@@ -126,15 +130,30 @@ export class GameState {
       }
     }
 
-    ctx.font = '600 15px system-ui, sans-serif';
-    const panelW = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 28;
+    ctx.font = `600 ${w < 560 ? 13 : 15}px system-ui, sans-serif`;
+    // Wrap every line to the screen: on a phone-width viewport the TIME/TRACK row
+    // is longer than the screen. Touch mode also reserves room for the GARAGE pill
+    // top-right so panel text never sits under it.
+    const maxW = w - 28 - (touchMode ? 110 : 0);
+    const wrapped = [];
+    lines.forEach((line, i) => {
+      let cur = '';
+      for (const word of line.split(' ')) {
+        if (!word) continue;
+        const test = cur ? `${cur} ${word}` : word;
+        if (ctx.measureText(test).width > maxW && cur) { wrapped.push({ text: cur, color: colors[i] }); cur = word; }
+        else cur = test;
+      }
+      wrapped.push({ text: cur, color: colors[i] });
+    });
+    const panelW = Math.min(Math.max(...wrapped.map((l) => ctx.measureText(l.text).width)) + 28, w - 20);
     const lineH = 22;
     ctx.fillStyle = 'rgba(10,14,20,0.55)';
-    roundRectPath(ctx, 14, 14, panelW, lines.length * lineH + 16, 10);
+    roundRectPath(ctx, 14, 14, panelW, wrapped.length * lineH + 16, 10);
     ctx.fill();
-    lines.forEach((line, i) => {
-      ctx.fillStyle = colors[i] || '#e8edf4';
-      ctx.fillText(line, 26, 14 + 24 + i * lineH);
+    wrapped.forEach((l, i) => {
+      ctx.fillStyle = l.color || '#e8edf4';
+      ctx.fillText(l.text, 26, 14 + 24 + i * lineH);
     });
 
     // centered state messages
@@ -143,16 +162,20 @@ export class GameState {
       if (this.crashKind === 'splash') this.drawBanner(ctx, w / 2, h * 0.3, SPLASH_WORD, back, '#5fd8ff');
       else this.drawBanner(ctx, w / 2, h * 0.3, 'CRASHED!', back, '#ff5a4e');
     } else if (this.state === State.FINISHED) {
-      this.drawBanner(ctx, w / 2, h * 0.3, `FINISHED IN ${this.time.toFixed(1)}s!`, 'R/Space: retry  ·  N: new track  ·  G: garage', '#7dff8a');
+      this.drawBanner(ctx, w / 2, h * 0.3, `FINISHED IN ${this.time.toFixed(1)}s!`, touchMode ? 'Tap anywhere: back to the garage' : 'R/Space: retry  ·  N: new track  ·  G: garage', '#7dff8a');
     } else if (this.state === State.COUNTDOWN) {
       const d = Math.ceil(this.countdown);
       const e = d - this.countdown; // 0 -> 1 within the current digit's second
-      this.drawFlagPanel(ctx, w / 2, h * 0.4, String(d), '#ffffff', 'Get ready...',
-        1 + 0.3 * Math.max(0, 1 - e / 0.3)); // pop-in on each new digit
+      // Top-anchored, viewport-scaled: the panel used to sit at h*0.4 — right on
+      // top of the cars (the camera keeps them centered) so they were invisible.
+      const S = Math.min(290, h * 0.38);
+      this.drawFlagPanel(ctx, w / 2, S / 2 + 10, String(d), '#ffffff', 'Get ready...',
+        1 + 0.3 * Math.max(0, 1 - e / 0.3), S); // pop-in on each new digit
     } else if (this.goTimer > 0) {
       const e = GO_FLASH - this.goTimer;
-      this.drawFlagPanel(ctx, w / 2, h * 0.4, 'GO!', '#7dff8a', null,
-        1 + 0.3 * Math.max(0, 1 - e / 0.3));
+      const S = Math.min(290, h * 0.38);
+      this.drawFlagPanel(ctx, w / 2, S / 2 + 10, 'GO!', '#7dff8a', null,
+        1 + 0.3 * Math.max(0, 1 - e / 0.3), S);
     }
     ctx.restore();
   }
@@ -174,8 +197,7 @@ export class GameState {
   }
 
   // Big checkered-flag panel with a centered word (countdown digit or GO!).
-  drawFlagPanel(ctx, x, y, text, color, sub, pop = 1) {
-    const S = 290;      // outer size of the checkerboard
+  drawFlagPanel(ctx, x, y, text, color, sub, pop = 1, S = 290) {
     const cell = S / 8; // 8x8 flag pattern
     ctx.save();
     ctx.translate(x, y);
@@ -186,26 +208,28 @@ export class GameState {
       }
     }
     // solid dark inner panel keeps the text readable against the flag pattern
-    roundRectPath(ctx, -S / 2 + 30, -S / 2 + 30, S - 60, S - 60, 18);
+    const inset = Math.round(S * 0.1);
+    roundRectPath(ctx, -S / 2 + inset, -S / 2 + inset, S - inset * 2, S - inset * 2, 18);
     ctx.fillStyle = '#161b24';
     ctx.fill();
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `900 ${Math.round(150 * pop)}px system-ui, sans-serif`;
-    ctx.lineWidth = 14;
+    ctx.font = `900 ${Math.round(S * 0.52 * pop)}px system-ui, sans-serif`;
+    ctx.lineWidth = Math.max(4, S * 0.048);
     ctx.lineJoin = 'round';
     ctx.strokeStyle = 'rgba(0,0,0,0.7)';
-    ctx.strokeText(text, 0, sub ? -18 : 0);
+    const ty = sub ? -S * 0.062 : 0;
+    ctx.strokeText(text, 0, ty);
     ctx.fillStyle = color;
-    ctx.fillText(text, 0, sub ? -18 : 0);
+    ctx.fillText(text, 0, ty);
 
     if (sub) {
-      ctx.font = '600 20px system-ui, sans-serif';
+      ctx.font = `600 ${Math.round(S * 0.07)}px system-ui, sans-serif`;
       ctx.lineWidth = 5;
-      ctx.strokeText(sub, 0, S / 2 - 58);
+      ctx.strokeText(sub, 0, S / 2 - S * 0.2);
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(sub, 0, S / 2 - 58);
+      ctx.fillText(sub, 0, S / 2 - S * 0.2);
     }
     ctx.restore();
   }

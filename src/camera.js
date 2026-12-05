@@ -7,6 +7,14 @@ export class Camera {
     this.x = 0;
     this.y = 0;
     this.zoom = 1;
+    // Mobile zoom-out: on small/touch screens the world is drawn slightly
+    // smaller so obstacles become visible earlier (more reaction time).
+    this.mobileZoom = 1;
+  }
+
+  // Called from main.js resize(): zoom out a touch on phones/tablets.
+  setMobileZoom(z) {
+    this.mobileZoom = z > 0 ? z : 1;
   }
 
   snapTo(x, y) {
@@ -29,9 +37,10 @@ export class Camera {
   }
 
   apply(ctx, width, height) {
+    const z = this.zoom * this.mobileZoom;
     ctx.save();
     ctx.translate(width / 2, height / 2);
-    ctx.scale(this.zoom, this.zoom);
+    ctx.scale(z, z);
     ctx.translate(-this.x, -this.y);
   }
 

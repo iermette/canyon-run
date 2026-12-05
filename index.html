@@ -2,16 +2,30 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <title>Power Drift - top-down drifting</title>
   <link rel="icon" href="data:," />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <meta name="theme-color" content="#14171c" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="apple-touch-icon" href="assets/icon-180.png" />
   <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #14171c; }
-    canvas { display: block; width: 100vw; height: 100vh; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #14171c; overscroll-behavior: none; }
+    body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    /* dvh (dynamic viewport height) keeps the canvas above Chrome's URL bar on
+       phones; 100vh would stretch it under the toolbar and hide the bottom row. */
+    canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; -webkit-tap-highlight-color: transparent; }
+    /* Off-screen-but-focusable text sink: gives phones a soft keyboard for the
+       name screen without any visible DOM (the game is canvas-only). The font
+       size must stay >= 16px or iOS Safari zooms the page when it focuses. */
+    #mobile-kbd { position: fixed; left: 50%; top: 70%; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; margin: 0; background: transparent; color: transparent; caret-color: transparent; font-size: 16px; }
   </style>
 </head>
 <body>
   <canvas id="game"></canvas>
+  <input id="mobile-kbd" type="text" maxlength="16" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="Pilot name" />
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>

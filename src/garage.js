@@ -81,6 +81,7 @@ export class Garage {
     this.searchRect = null;
     this.clearRect = null;
     this.randomRect = null;
+    this.listPanelRect = null; // vehicle-list viewport rect (touch drag-scroll zone)
 
     this.thumbCache = new Map();
     this.reduceMotion = (typeof matchMedia === 'function') && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -205,6 +206,21 @@ export class Garage {
   selectRow(idx) {
     this.cursor = clamp(idx, 0, Math.max(0, this.list.length - 1));
     this.scrollTarget = this.cursor * ROW_H;
+  }
+
+  // Touch/mouse drag on the list viewport scrolls it (dy > 0 = finger moved up).
+  // Returns true when the selected car changed — main.js re-syncs the room in mp.
+  dragScroll(dy) {
+    const N = this.list.length;
+    if (!N || !this.listPanelRect) return false;
+    const maxOff = Math.max(0, N * ROW_H - this.listPanelRect.h);
+    this.scrollTarget = clamp(this.scrollTarget + dy, 0, maxOff);
+    const idx = clamp(Math.round(this.scrollTarget / ROW_H), 0, N - 1);
+    if (idx === this.cursor) return false;
+    this.cursor = idx;
+    this.previewT = 0;
+    this.lastPreviewId = this.list[idx].id;
+    return true;
   }
 
   randomCar() {
@@ -408,10 +424,13 @@ export class Garage {
     const v = this.selected;
     const R = Math.min(54, Math.max(40, h * 0.1));
     const cx = w - R - 22, cy = R + 22;
-    // Fixed 0–900 scale (matches the racing HUD); the needle sits at the
-    // selected car's top speed, so the picker previews how fast it is.
-    const topKmh = v && v.stats && v.stats.topSpeed ? v.stats.topSpeed : 0;
-    drawSpeedometer(ctx, cx, cy, R, topKmh, { maxKmh: 900, label: 'km/h' });
+    // Scale matches the racing dashboard: dial max = the selected car's NOS cap
+    // rounded up to 100 km/h; the needle sits at its stock top speed, so the
+    // picker previews how fast it is on that car's own graduations.
+    const s = v && v.stats;
+    const topKmh = s ? (s.topSpeed || s.maxSpeed || 0) : 0;
+    const maxKmh = Math.max(300, Math.ceil(((s && s.nosCap) || topKmh * 1.48) / 100) * 100);
+    drawSpeedometer(ctx, cx, cy, R, topKmh, { maxKmh, label: 'km/h' });
   }
 
   // Roulette wheel (point 1): the fairness draw before the picker.
@@ -485,27 +504,30 @@ export class Garage {
     if (!this.wheelDone) { this.drawWheel(ctx, w, h); return; }
     this.drawBackdrop(ctx, w, h);
 
-    // title
+    const narrow = w < 780; // phone portrait: the 3-column layout needs ~780px — stack instead
+    // title (font shrinks to fit narrow screens)
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '800 40px system-ui, sans-serif';
+    const titleSize = narrow ? clamp(Math.floor((w - 32) / 12.6), 18, 40) : 40;
+    const titleY = narrow ? titleSize * 0.7 + 14 : 52;
+    ctx.font = `800 ${titleSize}px system-ui, sans-serif`;
     ctx.lineWidth = 8;
     ctx.lineJoin = 'round';
     ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-    ctx.strokeText('CHOOSE YOUR VEHICLE', w / 2, 52);
+    ctx.strokeText('CHOOSE YOUR VEHICLE', w / 2, titleY);
     ctx.fillStyle = '#ffffff';
-    ctx.fillText('CHOOSE YOUR VEHICLE', w / 2, 52);
+    ctx.fillText('CHOOSE YOUR VEHICLE', w / 2, titleY);
     if (this.drawnFamily !== null) {
       const fam = FAMILIES[this.drawnFamily];
       ctx.font = '700 15px system-ui, sans-serif';
       ctx.fillStyle = fam.color;
-      ctx.fillText(`Drawn class — ${fam.name}  ·  ${fam.vehicles.length} cars`, w / 2, 80);
+      ctx.fillText(`Drawn class — ${fam.name}  ·  ${fam.vehicles.length} cars`, w / 2, titleY + (narrow ? 30 : 28));
     }
 
     // layout: [world map]  [list]  [preview], then the action bar
     const margin = 18, gap = 16, pad = 14;
-    let top = 92;
-    if (this.mode === 'mp') top = this.drawLobbyChips(ctx, w, 96) + 12;
+    let top = narrow ? titleY + 40 : 92;
+    if (this.mode === 'mp') top = this.drawLobbyChips(ctx, w, Math.max(top, narrow ? titleY + 28 : 96)) + 12;
 
     const btnH = 54, hintH = 26;
     const bottomBlock = btnH + hintH + gap * 2 + 10;
@@ -513,18 +535,29 @@ export class Garage {
     const panelBottom = h - bottomBlock;
     const panelH = Math.max(170, panelBottom - panelTop);
 
-    const mapW = clamp(w * 0.24, 196, 330);
-    const prevW = clamp(w * 0.30, 250, 392);
-    const mapX = margin;
-    const listX = mapX + mapW + gap;
-    const prevX = Math.min(w - margin - prevW, listX + (w - margin * 2 - gap * 2 - mapW - prevW));
-    const listW = Math.max(260, prevX - listX - gap);
+    if (narrow) {
+      // Stacked portrait layout: region chips → compact preview strip → full-width list.
+      this.markerRects = []; // no map panel here; drop any stale hit zones
+      const chipRowH = 46;
+      this.drawRegionChips(ctx, margin, panelTop - 8, w - margin * 2, chipRowH + 8, pad);
+      const prevH = clamp(Math.round(panelH * 0.4), 170, 250);
+      this.drawPreviewPanel(ctx, margin, panelTop + chipRowH, w - margin * 2, prevH, pad);
+      const listY = panelTop + chipRowH + prevH + gap;
+      this.drawListPanel(ctx, margin, listY, w - margin * 2, Math.max(120, panelBottom - listY), pad);
+    } else {
+      const mapW = clamp(w * 0.24, 196, 330);
+      const prevW = clamp(w * 0.30, 250, 392);
+      const mapX = margin;
+      const listX = mapX + mapW + gap;
+      const prevX = Math.min(w - margin - prevW, listX + (w - margin * 2 - gap * 2 - mapW - prevW));
+      const listW = Math.max(260, prevX - listX - gap);
 
-    this.drawMapPanel(ctx, mapX, panelTop, mapW, panelH, pad);
-    this.drawListPanel(ctx, listX, panelTop, listW, panelH, pad);
-    this.drawPreviewPanel(ctx, prevX, panelTop, prevW, panelH, pad);
+      this.drawMapPanel(ctx, mapX, panelTop, mapW, panelH, pad);
+      this.drawListPanel(ctx, listX, panelTop, listW, panelH, pad);
+      this.drawPreviewPanel(ctx, prevX, panelTop, prevW, panelH, pad);
+    }
     this.drawActionBar(ctx, w, panelBottom, btnH, hintH, gap);
-    this.drawGauge(ctx, w, h);
+    if (!narrow) this.drawGauge(ctx, w, h); // the dial would sit on the title/search in portrait
   }
 
   // ---- world map panel -----------------------------------------------------
@@ -611,6 +644,13 @@ export class Garage {
     }
 
     // region chips (with counts) at the bottom of the panel
+    this.drawRegionChips(ctx, x, y, w, h, pad);
+  }
+
+  // Region filter chips row (World / NA / EU / JP with counts). Shared by the
+  // map panel (bottom-anchored) and the portrait stacked layout (own strip).
+  drawRegionChips(ctx, x, y, w, h, pad) {
+    this.chipRects = [];
     const chips = REGION_ORDER;
     const chipGap = 6;
     const total = w - pad * 2;
@@ -662,6 +702,7 @@ export class Garage {
     const vx = x + pad, vw = w - pad * 2;
     const vy = y + pad + headerH - 20;
     const vh = h - pad * 2 - headerH + 20;
+    this.listPanelRect = { x: vx, y: vy, w: vw, h: vh };
 
     // panel
     roundRectPath(ctx, x, y, w, h, 14);
@@ -820,6 +861,7 @@ export class Garage {
   drawPreviewPanel(ctx, x, y, w, h, pad) {
     const v = this.selected;
     const idx = STAT_INDEX.get(v.id) || 0;
+    const compact = h < 300; // portrait stacked strip: tighter vertical rhythm
 
     roundRectPath(ctx, x, y, w, h, 14);
     ctx.fillStyle = 'rgba(255,255,255,0.045)';
@@ -836,7 +878,7 @@ export class Garage {
 
     // big car with a pop-in animation
     const cx = x + w / 2;
-    const stageH = Math.min(h * 0.44, 190);
+    const stageH = Math.min(h * (compact ? 0.34 : 0.44), 190);
     const cy = y + pad + 20 + stageH / 2;
     const pop = this.reduceMotion ? 1 : easeOut(this.previewT);
     const scale = Math.min(stageH / 68, (w - 40) / 120) * (0.9 + 0.1 * pop);
@@ -854,7 +896,7 @@ export class Garage {
     ctx.globalAlpha = 1;
 
     // name + meta
-    const metaY = cy + Math.min(60, stageH / 2 + 26);
+    const metaY = cy + Math.min(compact ? 44 : 60, stageH / 2 + 26);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     ctx.font = '700 20px system-ui, sans-serif';
@@ -865,10 +907,10 @@ export class Garage {
     ctx.fillText(`${v.era}  ·  ${REGION_LABEL[v.region]}`, x + w / 2, metaY + 24);
 
     // stat bars
-    const barY = metaY + 46;
+    const barY = metaY + (compact ? 38 : 46);
     const barX = x + pad + 6, barW = w - pad * 2 - 12;
     for (let k = 0; k < BAR_KEYS.length; k++) {
-      const by = barY + k * 24;
+      const by = barY + k * (compact ? 20 : 24);
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.font = '600 11px system-ui, sans-serif';
@@ -936,9 +978,10 @@ export class Garage {
     // share URL (mp) sits in the hints row
     ctx.font = '500 12px system-ui, sans-serif';
     ctx.fillStyle = 'rgba(232,237,244,0.6)';
+    const narrow = w < 780;
     const hint = this.mode === 'mp'
-      ? `↑ ↓ list · type to search · click the map to filter · ENTER ready/start     ·     share ${this.shareUrl}`
-      : '↑ ↓ list · type to search · click the map to filter · ENTER start';
+      ? (narrow ? `tap READY, then START · share ${this.shareUrl}` : `↑ ↓ list · type to search · click the map to filter · ENTER ready/start     ·     share ${this.shareUrl}`)
+      : (narrow ? 'type to search · tap to start' : '↑ ↓ list · type to search · click the map to filter · ENTER start');
     ctx.fillText(hint, w / 2, by + btnH + hintH / 2 + 4);
   }
 

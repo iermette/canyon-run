@@ -335,16 +335,21 @@ class Room {
     const ids = [...this.players.keys()];
     if (ids.length === 0) return;
 
-    // Starting grid behind the start line: up to 5 columns, rows of 115 units
-    // (doubled cars).
+    // Starting grid behind the start line: up to 5 columns. Spacings are sized
+    // against the WORLD size of a car (len/wid x CAR_SCALE 2.8 => ~53-64 wide,
+    // ~100-134 long): column gap 96 and row gap 180 keep neighbours clearly
+    // apart instead of stacked. The road at the start section is >= 450*f wide
+    // (f >= 1.09 in MP), so a 5-column spread (+/-192) always fits on asphalt.
+    const COL_GAP = 96;
+    const ROW_GAP = 180;
     const cols = Math.min(5, ids.length);
     const rows = Math.ceil(ids.length / cols);
-    const startLineS = 90 + (rows - 1) * 115; // keeps the back row at s >= 9
+    const startLineS = 90 + (rows - 1) * ROW_GAP; // keeps the back row at s >= 9
     this.slots.clear();
     ids.forEach((id, i) => {
       const col = i % cols;
       const row = (i / cols) | 0;
-      this.slots.set(id, { s: startLineS - 80 - row * 115, off: (col - (cols - 1) / 2) * 64 });
+      this.slots.set(id, { s: startLineS - 80 - row * ROW_GAP, off: (col - (cols - 1) / 2) * COL_GAP });
     });
 
     for (const p of this.players.values()) p.ready = true; // implicit ready

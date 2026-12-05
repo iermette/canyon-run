@@ -3,6 +3,7 @@ import { Car } from './car.js';
 import { DriftFX } from './driftfx.js';
 import { Camera } from './camera.js';
 import { Input } from './input.js';
+import { TouchControls } from './touch.js';
 import { getHitObstacle, isOffTrack, waterContact } from './collision.js';
 import { GameState, State } from './gameState.js';
 import { chaseTarget } from './turbo.js';
@@ -13,7 +14,7 @@ import { CircuitMenu } from './circuitmenu.js';
 import { Net } from './net.js';
 import { Remotes } from './remotes.js';
 import { loadTextures } from './textures.js';
-import { drawSpeedometer } from './speedometer.js';
+import { drawDashboard, resetNeedles } from './speedometer.js';
 import { makeConfig } from './circuitgen.js';
 import { RecordsStore, circuitKey, fmtTime } from './records.js';
 
@@ -25,9 +26,32 @@ function resize() {
   dpr = window.devicePixelRatio || 1;
   canvas.width = Math.floor(window.innerWidth * dpr);
   canvas.height = Math.floor(window.innerHeight * dpr);
+  // Mobile zoom-out: on small screens (phones/tablets) draw the world slightly
+  // smaller so obstacles appear earlier — more reaction time. Threshold at 700px
+  // CSS width; below that we scale down to ~0.78, clamped so it never gets tiny.
+  const w = window.innerWidth;
+  if (w < 700) {
+    camera.setMobileZoom(Math.max(0.72, Math.min(1, w / 900)));
+  } else {
+    camera.setMobileZoom(1);
+  }
 }
-window.addEventListener('resize', resize);
-resize();
+// Best-effort landscape fullscreen (Android Chrome): requestFullscreen() needs a
+// user gesture, so we piggyback on the first tap while in landscape. iOS Safari
+// refuses it for normal pages — silently ignored there; the PWA "Add to Home
+// Screen" route remains the only true fullscreen on iPhone.
+let fsTried = false;
+function tryLandscapeFullscreen() {
+  if (fsTried) return;
+  if (window.innerWidth <= window.innerHeight) return; // still portrait: wait for rotation
+  const el = document.documentElement;
+  if (document.fullscreenElement || document.webkitFullscreenElement) { fsTried = true; return; }
+  fsTried = true;
+  try {
+    const p = el.requestFullscreen ? el.requestFullscreen() : null;
+    if (p && p.catch) p.catch(() => {}); // rejection (iOS / permissions): ignore
+  } catch (_) { /* not supported: ignore */ }
+}
 
 // 8-bit tiles: load grass + asphalt and turn them into repeating patterns.
 // Fire-and-forget — drawScene falls back to the flat colors until they're in.
@@ -195,13 +219,49 @@ const car = new Car(world);
 const driftFX = new DriftFX(); // tire smoke + skid marks (local player only)
 const camera = new Camera();
 camera.snapTo(car.x, car.y);
+resize(); // re-run now that camera exists (sets mobile zoom)
 const input = new Input();
+// Mobile touch layer: on-screen buttons feed the very same Input codes as the
+// keyboard (see src/touch.js). Dragging the garage list scrolls it; in mp a
+// changed selection re-syncs the room exactly like the keyboard path does.
+const touch = new TouchControls(canvas, input);
+touch.onListDrag = (dy) => {
+  if (!garage.dragScroll(dy)) return;
+  if (mode === 'mp' && net.connected) { garage.localReady = false; net.send({ t: 'vehicle', vehicleId: garage.selected.id }); }
+};
+// Soft-keyboard sink for the name screen (phones have no physical keyboard).
+// index.html ships it, but a stale cached page might not — create it here as a
+// fallback so the soft keyboard works even with an old index.html in cache.
+function ensureKeyboardSink() {
+  let el = document.getElementById('mobile-kbd');
+  if (el) return el;
+  el = document.createElement('input');
+  el.id = 'mobile-kbd';
+  el.type = 'text';
+  el.maxLength = 16;
+  el.autocomplete = 'off';
+  el.setAttribute('autocorrect', 'off');
+  el.spellcheck = false;
+  el.enterKeyHint = 'go';
+  el.setAttribute('aria-label', 'Pilot name');
+  el.style.cssText = 'position:fixed;left:50%;top:70%;width:1px;height:1px;opacity:0;border:0;padding:0;margin:0;background:transparent;color:transparent;caret-color:transparent;font-size:16px;';
+  document.body.appendChild(el);
+  return el;
+}
+const mobileKbd = ensureKeyboardSink();
 const gameState = new GameState(car);
 
 // Intro screen (Power Drift key art, generated with ComfyUI): shown on load
 // until any key or click. Falls back to a plain dark screen if the PNG is missing.
 const introImg = new Image();
 introImg.src = 'assets/intro.png';
+
+// Finish-line assets (ComfyUI-generated, tools/gen_finish.mjs): checkered flag +
+// trophy cup shown on the MP scoreboard podium. Missing files degrade gracefully.
+const finishFlagImg = new Image();
+finishFlagImg.src = 'assets/finish/flag.png';
+const finishTrophyImg = new Image();
+finishTrophyImg.src = 'assets/finish/trophy.png';
 
 let phase = 'intro'; // intro -> garage -> countdown -> racing -> ending -> scoring
 let waterWarn = false; // one wheel is already in the drink (HUD hint)
@@ -212,13 +272,26 @@ let endingAt = 0;        // the synchronized 3-2-1 deadline (the server's 'endin
 let scoreData = null;    // { round, family, results, totals } from the 'scoreboard'
 tryConnect();
 
-// Mouse picking in the garage: the canvas is fullscreen, so client coords are
-// already the screen-space coords the garage draws its cards in.
+// Mouse / touch picking: the canvas is fullscreen, so client coords are already
+// the screen-space coords every menu draws its hit rects in. On phones this same
+// listener doubles as the tap surface — there is no keyboard there.
 canvas.addEventListener('click', (e) => {
+  tryLandscapeFullscreen();
+  if (touch.consumeDrag()) return; // a list drag-scroll just ended — not a tap
   if (phase === 'intro') { dismissIntro(); return; }
   if (phase === 'scoring') { net.send({ t: 'next' }); return; } // "Suivant": back to the menu
   if (phase === 'circuit') { dispatchCircuitAction(circuitMenu.handleClick(e.clientX, e.clientY)); return; }
-  if (phase !== 'garage' || !garage.nameDone) return;
+  if (phase === 'racing') {
+    // No keyboard on a phone: tapping anywhere after finishing goes to the garage.
+    if (gameState.state === State.FINISHED) input.virtualTap('KeyR');
+    return;
+  }
+  if (phase !== 'garage') return;
+  if (!garage.nameDone) {
+    if (mobileKbd) mobileKbd.focus(); // soft keyboard for name entry (inside the tap gesture — iOS requirement)
+    return;
+  }
+  if (!garage.wheelDone) { input.virtualTap('Enter'); return; } // tap confirms the family roulette
   const action = garage.handleClick(e.clientX, e.clientY);
   if (action === 'select' && mode === 'mp') {
     garage.localReady = false; // new selection: my 'ready' is stale
@@ -283,6 +356,7 @@ function startRace() {
   car.setVehicle(garage.selected);
   car.resetNOS(); // fresh NOS packs each race (point 2)
   driftFX.reset();
+  resetNeedles(); // gauge needles start from idle/0, not the last race's values
   phase = 'countdown';
   gameState.reset(); // local checkered countdown, then GO
   camera.snapTo(car.x, car.y);
@@ -331,6 +405,9 @@ window.__canyonRun = {
   get phase() { return phase; },
   get gsState() { return gameState.state; },
   get driftFX() { return driftFX; },
+  get garage() { return garage; },
+  get circuitMenu() { return circuitMenu; },
+  get mode() { return mode; },
 };
 
 let last = performance.now();
@@ -356,6 +433,9 @@ function frameBody(now, dt) {
   if (phase === 'intro') {
     if (input.pressed.size > 0) dismissIntro(); // any key skips the intro
   } else if (phase === 'garage') {
+    // The name screen borrows the phone's soft keyboard via a hidden input; once
+    // the name is confirmed, drop focus so it stops covering the picker.
+    if (mobileKbd && garage.nameDone && document.activeElement === mobileKbd) mobileKbd.blur();
     const action = garage.update(input);
     if (action === 'name') {
       // Tell the room our name so other players see it (queued until connected).
@@ -487,6 +567,10 @@ function frameBody(now, dt) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
 
+  // Touch layer state for this frame (see src/touch.js).
+  touch.buttonsVisible = phase === 'countdown' || phase === 'racing';
+  touch.listRect = (phase === 'garage' && garage.wheelDone) ? garage.listPanelRect : null;
+
   if (phase === 'intro') { drawIntroScreen(ctx, w, h, now); return; }
 
   camera.apply(ctx, w, h); // world space: car stays (near) centered
@@ -511,10 +595,16 @@ function frameBody(now, dt) {
     let trackLabel = world.seed === 0 ? 'CLASSIC' : '#' + world.seed;
     if (wasMp && !net.connected) trackLabel += ' · CONN LOST'; // was mp, dropped mid-race
     gameState.drawHUD(ctx, w, h, info.section.name, isOffTrack(info),
-      trackLabel, car.vehicle.short, myPositionLabel(), waterWarn, turboState);
-    // Speedometer (point 4): needle gauge, top-right, on every screen.
-    const gR = Math.min(56, Math.max(42, h * 0.11));
-    drawSpeedometer(ctx, w - gR - 22, gR + 22, gR, car.speed, { maxKmh: 900, label: 'km/h' });
+      trackLabel, car.vehicle.short, myPositionLabel(), waterWarn, turboState, touch.enabled);
+    // Dashboard (point 4): bottom instrument pod — tachometer + speedometer
+    // with realistic graduations scaled to the selected car.
+    const st = car.vehicle && car.vehicle.stats;
+    drawDashboard(ctx, w, h, {
+      speedKmh: car.speed,
+      topKmh: st ? (st.topSpeed || st.maxSpeed || 0) : 0,
+      nosCap: st ? (st.nosCap || 0) : 0,
+      dt,
+    });
     // Grace countdown: the first car crossed the line; late racers can still cross.
     if (raceEndingUntil > 0) drawGraceOverlay(ctx, w, raceEndingUntil, now);
     // Solo finish: the circuit's records (localStorage) with a new-record star.
@@ -522,12 +612,20 @@ function frameBody(now, dt) {
     if (mode !== 'mp' && gameState.state === State.FINISHED) {
       drawSoloRecords(ctx, w, h, soloRecords.get(circuitKey(soloConfig)), soloNewRecord);
     }
+    touch.draw(ctx, w, h); // on-screen driving buttons: topmost layer of the race screen
   }
 }
 
 // ---- intro screen -----------------------------------------------------------------
 
-function dismissIntro() { phase = 'garage'; }
+function dismissIntro() {
+  phase = 'garage';
+  // Still inside the user gesture: focus the soft-keyboard sink right away so
+  // phones get the on-screen keyboard for the name screen without a second tap.
+  // iOS only raises the keyboard from a focus() called synchronously in a tap
+  // handler — never gate this on touch detection, some browsers report fine pointers.
+  if (mobileKbd) mobileKbd.focus();
+}
 
 // Power Drift title screen: the ComfyUI key art (assets/intro.png) cover-fitted,
 // darkened, with the game title over it. Any key or click dismisses it into the
@@ -580,7 +678,10 @@ function drawIntroScreen(ctx, w, h, now) {
 // Grace countdown (phase 'racing', after the first finish): "la manche se termine
 // dans Xs". Late racers can still cross the line before the 3-2-1.
 function drawGraceOverlay(ctx, w, until, now) {
-  const left = Math.max(0, Math.ceil((until - now) / 1000));
+  // 'until' is a SERVER epoch deadline (Date.now() + GRACE_MS): compare against
+  // Date.now(), NOT the rAF timestamp (time since page load) — mixing them yields
+  // a ~1.7-billion-second countdown.
+  const left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
   if (left <= 0) return;
   ctx.save();
   ctx.fillStyle = 'rgba(0,0,0,0.55)';
@@ -595,7 +696,8 @@ function drawGraceOverlay(ctx, w, until, now) {
 // The synchronized 3-2-1 (phase 'ending'): a big countdown that ends for everyone
 // at the same instant (the server's 'scoreboard' arrives at zero).
 function drawEndingOverlay(ctx, w, h, endingAt, now) {
-  const remain = Math.max(0, endingAt - now);
+  // Same clock rule as drawGraceOverlay: 'endingAt' is server epoch ms.
+  const remain = Math.max(0, endingAt - Date.now());
   const n = Math.ceil(remain / 1000); // 3, 2, 1
   ctx.save();
   ctx.fillStyle = 'rgba(0,0,0,0.72)';
@@ -610,6 +712,78 @@ function drawEndingOverlay(ctx, w, h, endingAt, now) {
   ctx.font = 'bold 18px "Courier New", monospace';
   ctx.fillStyle = '#cfd6e6';
   ctx.fillText('La manche se termine…', w / 2, h / 2 + fs * 0.85);
+  ctx.restore();
+}
+
+// Podium strip height: scales with the viewport but stays compact so the table
+// below still fits on short screens.
+function podiumHeight(h) {
+  return Math.max(112, Math.min(160, h * 0.2));
+}
+
+// Top-3 podium banner for the MP scoreboard: ComfyUI checkered flag as the strip
+// background (darkened), trophy cup in a dedicated top zone over the winner,
+// and three blocks labelled 1ER / 2E / 3E with pilot names. entries: [{order,...}].
+function drawPodium(ctx, w, yTop, ph, entries) {
+  ctx.save();
+  // Strip background: flag art cover-fitted, then a dark scrim so text reads.
+  const img = finishFlagImg;
+  if (img.complete && img.naturalWidth > 0) {
+    const s = Math.max(w / img.naturalWidth, ph / img.naturalHeight);
+    const dw = img.naturalWidth * s, dh = img.naturalHeight * s;
+    ctx.drawImage(img, (w - dw) / 2, yTop + (ph - dh) / 2, dw, dh);
+  }
+  ctx.fillStyle = 'rgba(8,10,14,0.62)';
+  ctx.fillRect(0, yTop, w, ph);
+
+  // Layout: top zone for the trophy, bottom zone for the three blocks + name row.
+  const th = Math.min(ph * 0.45, 72);            // trophy zone height
+  const yBase = yTop + ph - 18;                  // block baseline (names below)
+  const bhMax = Math.max(24, yBase - (yTop + th));
+  const slots = [
+    { order: 2, hFrac: 0.70, color: '#c9d2e3', label: '2E' },
+    { order: 1, hFrac: 1.00, color: '#ffd23e', label: '1ER' },
+    { order: 3, hFrac: 0.48, color: '#d9a06b', label: '3E' },
+  ];
+  const sw = Math.min(200, w * 0.24);
+  const gap = Math.min(14, w * 0.02);
+
+  // Trophy cup first (blocks are drawn over its lower part if space is tight).
+  const win = entries.find((r) => r.order === 1);
+  if (win && finishTrophyImg.complete && finishTrophyImg.naturalWidth > 0) {
+    const ts = Math.min(th - 6, 90);
+    ctx.drawImage(finishTrophyImg, w / 2 - ts / 2, yTop + 3, ts, ts);
+  }
+
+  // Blocks: classic order left→right [2E, 1ER, 3E], winner tallest in the middle.
+  ctx.textAlign = 'center';
+  for (let i = 0; i < slots.length; i++) {
+    const s = slots[i];
+    const e = entries.find((r) => r.order === s.order);
+    if (!e) continue;
+    const cx = w / 2 + (i - 1) * (sw + gap);
+    const bh = Math.max(20, bhMax * s.hFrac);
+    // Block face + border in the place colour.
+    ctx.fillStyle = 'rgba(10,12,16,0.85)';
+    ctx.fillRect(cx - sw / 2, yBase - bh, sw, bh);
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(cx - sw / 2 + 1, yBase - bh + 1, sw - 2, bh - 2);
+    // Place label on the block face.
+    ctx.fillStyle = s.color;
+    const fs = Math.min(28, Math.max(14, bh * 0.42));
+    ctx.font = `bold ${fs}px "Courier New", monospace`;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(s.label, cx, yBase - bh / 2);
+    // Pilot name in the row under the baseline (truncated to fit the block).
+    let nm = String(e.name || '?');
+    ctx.font = 'bold 12px "Courier New", monospace';
+    while (nm.length > 1 && ctx.measureText(nm + '…').width > sw - 8) nm = nm.slice(0, -1);
+    if (nm !== String(e.name || '?')) nm += '…';
+    ctx.fillStyle = '#e6ebf5';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(nm, cx, yTop + ph - 4);
+  }
   ctx.restore();
 }
 
@@ -631,6 +805,16 @@ function drawScoreboard(ctx, w, h, data, meId) {
   ctx.font = '14px "Courier New", monospace';
   ctx.fillText('trié par ordre d\'arrivée · statistiques cumulées', w / 2, 76);
 
+  // Top-3 podium (flag + trophy, ComfyUI assets): banner strip under the title;
+  // everything below shifts down by its height when there are finishers to show.
+  const rows = data.results || [];
+  const podEntries = rows.filter((r) => r.order >= 1 && r.order <= 3);
+  let shift = 0;
+  if (podEntries.length > 0) {
+    drawPodium(ctx, w, 88, podiumHeight(h), podEntries);
+    shift = podiumHeight(h);
+  }
+
   // Per-circuit records (the server's in-memory store, shared across rooms):
   // one line under the title, records set during THIS round starred.
   const recs = data.records || [];
@@ -641,11 +825,10 @@ function drawScoreboard(ctx, w, h, data, meId) {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffd23e';
     ctx.font = 'bold 13px "Courier New", monospace';
-    ctx.fillText(`RECORDS CIRCUIT — ${parts.join('   ')}${recs.length > 3 ? ' …' : ''}`, w / 2, 98);
+    ctx.fillText(`RECORDS CIRCUIT — ${parts.join('   ')}${recs.length > 3 ? ' …' : ''}`, w / 2, 98 + shift);
   }
 
-  const rows = data.results || [];
-  const top = 112;
+  const top = 112 + shift;
   const rowH = 38;
   const maxRows = Math.max(1, Math.min(rows.length, Math.floor((h - top - 110) / rowH)));
   const cols = [

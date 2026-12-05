@@ -7,7 +7,6 @@ const { Room } = require('./server/room.js');
 const netif = require('./server/netif.js');
 
 const ROOT = __dirname;
-const PORT = Number(process.env.PORT || 8123);
 
 // ---- bind address -----------------------------------------------------------
 // Explicit request wins: --host <all|local|iface|ipv4>, --iface <name>,
@@ -18,6 +17,8 @@ function argValue(flag) {
   const i = process.argv.indexOf(flag);
   return i > -1 && process.argv[i + 1] ? process.argv[i + 1] : undefined;
 }
+
+const PORT = Number(argValue('--port') || process.env.PORT || 8123);
 
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
   console.log('Usage: node server.js [--port N | PORT env] [--host all|local|<iface>|<ipv4> | --iface <name> | HOST env]');
@@ -59,6 +60,7 @@ const MIME = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -80,7 +82,9 @@ const server = http.createServer((req, res) => {
       return res.end('Not found: ' + urlPath);
     }
     const type = MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
-    res.writeHead(200, { 'Content-Type': type });
+    // no-store: phones must never serve a stale cached page/JS (the game changes
+    // fast on the dev box; a cached index.html once meant no soft keyboard at all).
+    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
     res.end(data);
   });
 });
