@@ -1,11 +1,11 @@
 {
   "name": "Power Drift",
   "short_name": "PowerDrift",
-  "description": "Top-down 2D drifting game — procedural tracks, up to 15 players over LAN.",
+  "description": "Jeu de drift 2D vue de dessus — circuits procéduraux, jusqu'à 15 joueurs en réseau local.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "orientation": "landscape",
+  "orientation": "any",
   "background_color": "#14171c",
   "theme_color": "#14171c",
   "icons": [

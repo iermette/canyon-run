@@ -109,27 +109,27 @@ export class GameState {
     // self-explanatory, and two hint lines never fit a phone-width screen.
     const lines = [
       ...(touchMode ? [] : [
-        'Controls: W/Up gas - S/Down brake/reverse',
-        'A/D or Left/Right steer · Space turbo · F NOS · X/C/V lights · N new · T classic · G garage',
+        'Commandes : W/Haut gaz · S/Bas freiner-reculer',
+        'A/D ou Gauche/Droite diriger · Espace turbo · F NOS · X/C/V phares · N nouvelle piste · T classique · G garage',
       ]),
-      `TIME ${this.time.toFixed(1)}s   SECTION ${sectionName}${trackLabel ? `   TRACK ${trackLabel}` : ''}${vehicleLabel ? `   VEHICLE ${vehicleLabel}` : ''}${posLabel ? `   ${posLabel}` : ''}`, 
+      `TEMPS ${this.time.toFixed(1)}s   SECTION ${sectionName}${trackLabel ? `   PISTE ${trackLabel}` : ''}${vehicleLabel ? `   VOITURE ${vehicleLabel}` : ''}${posLabel ? `   ${posLabel}` : ''}`, 
     ];
     // warnings get their own colour (the drink one outranks plain off-track)
     const colors = ['#e8edf4', '#e8edf4', '#e8edf4'];
     if (this.state === State.PLAYING) {
       if (inDrink) {
-        lines.push('IN THE WATER! A wheel is wet - two opposite ones = plouf!');
+        lines.push("DANS L'EAU ! Une roue est mouillée - deux opposées = PLOUF !");
         colors.push('#5fd8ff');
       } else if (offTrack) {
-        lines.push('OFF TRACK! You are slowing down');
+        lines.push('HORS PISTE ! Tu ralentis');
         colors.push('#ffd23e');
       }
       // turbo hint only when a racer is ahead to chase
       if (turboState === 'on') {
-        lines.push('TURBO ON! Faster until your nose is level with the car ahead');
+        lines.push('TURBO ACTIVÉ ! Plus vite jusqu\u2019à la voiture devant');
         colors.push('#ffb14e');
       } else if (turboState === 'ready') {
-        lines.push('TURBO READY - hold Space to catch the car ahead');
+        lines.push('TURBO PRÊT - maintiens Espace pour rattraper la voiture devant');
         colors.push('#8fa3bf');
       }
     }
@@ -162,18 +162,18 @@ export class GameState {
 
     // centered state messages
     if (this.state === State.CRASHED) {
-      const back = `Back to the last checkpoint in ${Math.max(0, this.crashTimer).toFixed(1)}s...`;
+      const back = `Retour au dernier point de contrôle dans ${Math.max(0, this.crashTimer).toFixed(1)}s...`;
       if (this.crashKind === 'splash') this.drawBanner(ctx, w / 2, h * 0.3, SPLASH_WORD, back, '#5fd8ff');
-      else this.drawBanner(ctx, w / 2, h * 0.3, 'CRASHED!', back, '#ff5a4e');
+      else this.drawBanner(ctx, w / 2, h * 0.3, 'ACCROCHAGE !', back, '#ff5a4e');
     } else if (this.state === State.FINISHED) {
-      this.drawBanner(ctx, w / 2, h * 0.3, `FINISHED IN ${this.time.toFixed(1)}s!`, touchMode ? 'Tap anywhere: back to the garage' : 'R/Space: retry  ·  N: new track  ·  G: garage', '#7dff8a');
+      this.drawBanner(ctx, w / 2, h * 0.3, `ARRIVÉE EN ${this.time.toFixed(1)}s !`, touchMode ? 'Tape partout : retour au garage' : 'R/Espace : rejouer  ·  N : nouvelle piste  ·  G : garage', '#7dff8a');
     } else if (this.state === State.COUNTDOWN) {
       const d = Math.ceil(this.countdown);
       const e = d - this.countdown; // 0 -> 1 within the current digit's second
       // Top-anchored, viewport-scaled: the panel used to sit at h*0.4 — right on
       // top of the cars (the camera keeps them centered) so they were invisible.
       const S = Math.min(290, h * 0.38);
-      this.drawFlagPanel(ctx, w / 2, S / 2 + 10, String(d), '#ffffff', 'Get ready...',
+      this.drawFlagPanel(ctx, w / 2, S / 2 + 10, String(d), '#ffffff', 'En garde...',
         1 + 0.3 * Math.max(0, 1 - e / 0.3), S); // pop-in on each new digit
     } else if (this.goTimer > 0) {
       const e = GO_FLASH - this.goTimer;

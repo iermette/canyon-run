@@ -26,6 +26,10 @@ const CLASSIC_WAYPOINTS = [
 
 // Sections in driving order: open -> tunnel -> bridge -> finish.
 // `from`/`to` are arc-length ranges along the centerline (total ~8147).
+// French display names for track sections; the internal keys stay English
+// (they are used as lookup keys throughout world.js).
+export const SECTION_FR = { OPEN: 'OUVERT', TUNNEL: 'TUNNEL', BRIDGE: 'PONT', FINISH: 'ARRIVÉE' };
+
 const CLASSIC_SECTIONS = [
   { name: 'OPEN',   from: 0,    to: 2900, width: 450, color: '#4d525e' },
   { name: 'TUNNEL', from: 2900, to: 4300, width: 285,  color: '#23262f' },
@@ -445,11 +449,11 @@ function drawScene(ctx, world, vw, vh) {
   const tunnelSec = world.sections.find((s) => s.name === 'TUNNEL');
   const bridgeSec = world.sections.find((s) => s.name === 'BRIDGE');
   const finishSec = world.sections.find((s) => s.name === 'FINISH');
-  put('START', world.startLineS + 60, -(openSec.width / 2 + 55));
-  put('OPEN', sectionMid(openSec, world.cl.total), -(openSec.width / 2 + 55));
-  put('TUNNEL', sectionMid(tunnelSec, world.cl.total), 0);
-  put('BRIDGE', sectionMid(bridgeSec, world.cl.total), 0);
-  put('FINISH', world.finishS + 80, -(finishSec.width / 2 + 50));
+  put('DÉPART', world.startLineS + 60, -(openSec.width / 2 + 55));
+  put(SECTION_FR.OPEN, sectionMid(openSec, world.cl.total), -(openSec.width / 2 + 55));
+  put(SECTION_FR.TUNNEL, sectionMid(tunnelSec, world.cl.total), 0);
+  put(SECTION_FR.BRIDGE, sectionMid(bridgeSec, world.cl.total), 0);
+  put(SECTION_FR.FINISH, world.finishS + 80, -(finishSec.width / 2 + 50));
 
   drawObstacles(ctx, world.obstacles);
 }

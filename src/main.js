@@ -1,4 +1,4 @@
-import { createWorld, pointAt, placeOnTrack } from './world.js';
+import { createWorld, pointAt, placeOnTrack, SECTION_FR } from './world.js';
 import { Car } from './car.js';
 import { DriftFX } from './driftfx.js';
 import { Camera } from './camera.js';
@@ -601,7 +601,7 @@ function frameBody(now, dt) {
     const info = world.trackInfoAt(car.x, car.y);
     let trackLabel = world.seed === 0 ? 'CLASSIC' : '#' + world.seed;
     if (wasMp && !net.connected) trackLabel += ' · CONN LOST'; // was mp, dropped mid-race
-    gameState.drawHUD(ctx, w, h, info.section.name, isOffTrack(info),
+    gameState.drawHUD(ctx, w, h, SECTION_FR[info.section.name] || info.section.name, isOffTrack(info),
       trackLabel, car.vehicle.short, myPositionLabel(), waterWarn, turboState, touch.enabled);
     // Dashboard (point 4): bottom instrument pod — tachometer + speedometer
     // with realistic graduations scaled to the selected car.

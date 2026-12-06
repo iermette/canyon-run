@@ -2,6 +2,7 @@ import { VEHICLES, STAT_BARS } from './vehicles.js';
 import { roundRectPath } from './utils.js';
 import { FAMILIES, FAMILY_NAMES, FAMILY_COLORS, pickFamilyIndex, Roulette } from './families.js';
 import { drawSpeedometer } from './speedometer.js';
+import { carSprite } from './carSprites.js';
 
 const BAR_KEYS = ['speed', 'accel', 'grip'];
 const BAR_LABELS = ['SPD', 'ACC', 'GRIP'];
@@ -14,7 +15,7 @@ const STAT_INDEX = new Map(VEHICLES.map((v, i) => [v.id, i]));
 // Three geographic markets + a "World" catch-all. `gx/gy` are the marker
 // anchors on the 12x7 world grid below.
 const REGION_ORDER = ['ALL', 'NA', 'EU', 'JP'];
-const REGION_LABEL = { ALL: 'World', NA: 'N. America', EU: 'Europe', JP: 'Asia (JP)' };
+const REGION_LABEL = { ALL: 'Monde', NA: 'Amérique Nord', EU: 'Europe', JP: 'Asie (JP)' };
 const GEO = {
   NA: { gx: 3.1, gy: 2.2 },
   EU: { gx: 7.9, gy: 1.7 },
@@ -381,9 +382,9 @@ export class Garage {
     ctx.lineWidth = 8;
     ctx.lineJoin = 'round';
     ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-    ctx.strokeText('ENTER YOUR NAME', w / 2, h * 0.3);
+    ctx.strokeText('ENTRE TON NOM', w / 2, h * 0.3);
     ctx.fillStyle = '#ffffff';
-    ctx.fillText('ENTER YOUR NAME', w / 2, h * 0.3);
+    ctx.fillText('ENTRE TON NOM', w / 2, h * 0.3);
 
     const bw = Math.min(460, w - 80), bh = 58;
     const bx = (w - bw) / 2, by = h / 2 - bh / 2;
@@ -405,17 +406,17 @@ export class Garage {
     } else if (blinkOn) {
       ctx.textAlign = 'left';
       ctx.fillStyle = '#ffd23e';
-      ctx.fillText('Type your name…', bx + 20, by + bh / 2 + 1);
+      ctx.fillText('Tape ton nom…', bx + 20, by + bh / 2 + 1);
     }
 
     ctx.textAlign = 'center';
     ctx.font = '600 17px system-ui, sans-serif';
     ctx.fillStyle = '#ffd23e';
-    ctx.fillText('Press ENTER to confirm', w / 2, by + bh + 40);
+    ctx.fillText('Appuie sur ENTRÉE pour confirmer', w / 2, by + bh + 40);
     if (this.mode === 'mp') {
       ctx.font = '500 14px system-ui, sans-serif';
       ctx.fillStyle = 'rgba(232,237,244,0.7)';
-      ctx.fillText('Other players will see this name in the lobby and on track', w / 2, by + bh + 68);
+      ctx.fillText('Les autres joueurs verront ce nom dans le lobby et en piste', w / 2, by + bh + 68);
     }
 
     // Speed gauge (point 4) — present on every screen, top-right.
@@ -481,23 +482,23 @@ export class Garage {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.font = '800 32px system-ui, sans-serif';
     ctx.lineWidth = 7; ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-    ctx.strokeText('FAIRNESS DRAW', cx, cy - R - 46);
-    ctx.fillStyle = '#fff'; ctx.fillText('FAIRNESS DRAW', cx, cy - R - 46);
+    ctx.strokeText('TIRAGE ÉQUITABLE', cx, cy - R - 46);
+    ctx.fillStyle = '#fff'; ctx.fillText('TIRAGE ÉQUITABLE', cx, cy - R - 46);
     ctx.font = '500 14px system-ui, sans-serif';
     ctx.fillStyle = 'rgba(232,237,244,0.75)';
-    ctx.fillText('A class is drawn at random — only its cars are selectable', cx, cy - R - 24);
+    ctx.fillText('Une classe est tirée au sort — seules ses voitures sont sélectionnables', cx, cy - R - 24);
     if (this.spin.spinning) {
       ctx.font = '600 17px system-ui, sans-serif';
       ctx.fillStyle = '#ffd23e';
-      ctx.fillText('Spinning…', cx, cy + R + 34);
+      ctx.fillText('Tirage en cours…', cx, cy + R + 34);
     } else if (this.drawnFamily !== null) {
       const fam = FAMILIES[this.drawnFamily];
       ctx.font = '700 21px system-ui, sans-serif';
       ctx.fillStyle = fam.color;
-      ctx.fillText(`You drew: ${fam.name}  (${fam.vehicles.length} cars)`, cx, cy + R + 34);
+      ctx.fillText(`Tu as tiré : ${fam.name}  (${fam.vehicles.length} voitures)`, cx, cy + R + 34);
       ctx.font = '500 13px system-ui, sans-serif';
       ctx.fillStyle = 'rgba(232,237,244,0.75)';
-      ctx.fillText('Press ENTER to choose your car', cx, cy + R + 60);
+      ctx.fillText('Appuie sur ENTRÉE pour choisir ta voiture', cx, cy + R + 60);
     }
     this.drawGauge(ctx, w, h);
   }
@@ -517,14 +518,14 @@ export class Garage {
     ctx.lineWidth = 8;
     ctx.lineJoin = 'round';
     ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-    ctx.strokeText('CHOOSE YOUR VEHICLE', w / 2, titleY);
+    ctx.strokeText('CHOISIS TA VOITURE', w / 2, titleY);
     ctx.fillStyle = '#ffffff';
-    ctx.fillText('CHOOSE YOUR VEHICLE', w / 2, titleY);
+    ctx.fillText('CHOISIS TA VOITURE', w / 2, titleY);
     if (this.drawnFamily !== null) {
       const fam = FAMILIES[this.drawnFamily];
       ctx.font = '700 15px system-ui, sans-serif';
       ctx.fillStyle = fam.color;
-      ctx.fillText(`Drawn class — ${fam.name}  ·  ${fam.vehicles.length} cars`, w / 2, titleY + (narrow ? 30 : 28));
+      ctx.fillText(`Classe tirée — ${fam.name}  ·  ${fam.vehicles.length} voitures`, w / 2, titleY + (narrow ? 30 : 28));
     }
 
     // layout: [world map]  [list]  [preview], then the action bar
@@ -580,7 +581,7 @@ export class Garage {
     ctx.textBaseline = 'alphabetic';
     ctx.font = '700 12px system-ui, sans-serif';
     ctx.fillStyle = 'rgba(232,237,244,0.75)';
-    ctx.fillText('BY  COUNTRY', x + pad, y + pad + 2);
+    ctx.fillText('PAR  PAYS', x + pad, y + pad + 2);
 
     // map area
     const rows = WORLD.length, cols = WORLD[0].length;
@@ -688,13 +689,27 @@ export class Garage {
   getThumb(v) {
     let c = this.thumbCache.get(v.id);
     if (c) return c;
-    const pw = 64, ph = 36;
-    c = document.createElement('canvas');
-    c.width = pw; c.height = ph;
-    const g = c.getContext('2d');
-    g.translate(pw / 2, ph / 2);
-    g.scale(0.51, 0.51);
-    v.draw(g);
+    const spr = carSprite(v.id);
+    if (spr) {
+      // Use the baked sprite image directly
+      c = document.createElement('canvas');
+      c.width = 64; c.height = 36;
+      const g = c.getContext('2d');
+      // Scale sprite to fit thumbnail while maintaining aspect ratio
+      const scale = Math.min(64 / spr.width, 36 / spr.height);
+      const w = spr.width * scale;
+      const h = spr.height * scale;
+      g.drawImage(spr, (64 - w) / 2, (36 - h) / 2, w, h);
+    } else {
+      // Fallback to painter if sprite not loaded yet
+      const pw = 64, ph = 36;
+      c = document.createElement('canvas');
+      c.width = pw; c.height = ph;
+      const g = c.getContext('2d');
+      g.translate(pw / 2, ph / 2);
+      g.scale(0.51, 0.51);
+      v.draw(g);
+    }
     this.thumbCache.set(v.id, c);
     return c;
   }
@@ -703,8 +718,10 @@ export class Garage {
     this.rowRects = [];
     const headerH = 58;
     const vx = x + pad, vw = w - pad * 2;
-    const vy = y + pad + headerH - 20;
-    const vh = h - pad * 2 - headerH + 20;
+    // The header really owns headerH px: the search box plus the count label
+    // (centred at sy+sh+14) must sit fully above the first list row.
+    const vy = y + pad + headerH;
+    const vh = h - pad * 2 - headerH;
     this.listPanelRect = { x: vx, y: vy, w: vw, h: vh };
 
     // panel
@@ -729,7 +746,7 @@ export class Garage {
     ctx.font = '500 13px system-ui, sans-serif';
     const q = this.query;
     ctx.fillStyle = q ? '#ffffff' : 'rgba(232,237,244,0.45)';
-    ctx.fillText(q || 'Type to search…', sx + 12, sy + sh / 2 + 1);
+    ctx.fillText(q || 'Rechercher…', sx + 12, sy + sh / 2 + 1);
     if (q) {
       const tw = ctx.measureText(q).width;
       if ((performance.now() % 1000) < 600) ctx.fillRect(sx + 12 + tw + 4, sy + 8, 2, sh - 16);
@@ -766,8 +783,8 @@ export class Garage {
     ctx.textAlign = 'right';
     ctx.font = '600 11px system-ui, sans-serif';
     ctx.fillStyle = 'rgba(232,237,244,0.6)';
-    const filterLabel = this.region === 'ALL' ? 'World' : REGION_LABEL[this.region];
-    ctx.fillText(`${this.list.length} cars · ${filterLabel}`, vx + vw, sy + sh + 14);
+    const filterLabel = this.region === 'ALL' ? 'Monde' : REGION_LABEL[this.region];
+    ctx.fillText(`${this.list.length} voitures · ${filterLabel}`, vx + vw, sy + sh + 14);
 
     // scroll viewport
     ctx.save();
@@ -782,7 +799,7 @@ export class Garage {
       ctx.textBaseline = 'middle';
       ctx.font = '500 14px system-ui, sans-serif';
       ctx.fillStyle = 'rgba(232,237,244,0.5)';
-      ctx.fillText('No cars match — clear the search', vx + vw / 2, vy + vh / 2);
+      ctx.fillText('Aucune voiture ne correspond — efface la recherche', vx + vw / 2, vy + vh / 2);
     }
 
     const first = Math.max(0, Math.floor(this.scrollY / ROW_H) - 1);
@@ -877,7 +894,7 @@ export class Garage {
     ctx.textBaseline = 'alphabetic';
     ctx.font = '700 12px system-ui, sans-serif';
     ctx.fillStyle = 'rgba(232,237,244,0.75)';
-    ctx.fillText('PREVIEW', x + pad, y + pad + 2);
+    ctx.fillText('APERÇU', x + pad, y + pad + 2);
 
     // big car with a pop-in animation
     const cx = x + w / 2;
@@ -944,11 +961,11 @@ export class Garage {
 
   btnLabel() {
     if (this.mode === 'mp') {
-      if (this.raceInProgress) return 'RACE IN PROGRESS';
+      if (this.raceInProgress) return 'MANCHE EN COURS';
       const me = this.players.find((p) => p.id === this.you);
-      return (me && me.ready) ? 'CONFIRMED ✓ (WAITING…)' : 'CONFIRM MY CAR  ▸';
+      return (me && me.ready) ? 'CONFIRMÉ ✓ (EN ATTENTE…)' : 'VALIDER MA VOITURE  ▸';
     }
-    return 'START RACE  ▸';
+    return 'LANCER LA MANCHE  ▸';
   }
 
   drawActionBar(ctx, w, panelBottom, btnH, hintH, gap) {
@@ -987,9 +1004,9 @@ export class Garage {
     const confirmLeft = this.confirmUntil ? Math.max(0, Math.ceil((this.confirmUntil - Date.now()) / 1000)) : 0;
     const hint = this.mode === 'mp'
       ? (confirmLeft > 0
-          ? `${confirmLeft}s to confirm your car · share ${this.shareUrl}`
-          : (narrow ? `tap CONFIRM MY CAR · share ${this.shareUrl}` : `↑ ↓ list · type to search · click the map to filter · ENTER confirms your car     ·     share ${this.shareUrl}`))
-      : (narrow ? 'type to search · tap to start' : '↑ ↓ list · type to search · click the map to filter · ENTER start');
+          ? `${confirmLeft}s pour valider ta voiture · partage ${this.shareUrl}`
+          : (narrow ? `tape VALIDER MA VOITURE · partage ${this.shareUrl}` : `↑ ↓ liste · tape pour rechercher · clique la carte pour filtrer · ENTRÉE valide ta voiture     ·     partage ${this.shareUrl}`))
+      : (narrow ? 'tape pour rechercher · tape pour lancer' : '↑ ↓ liste · tape pour rechercher · clique la carte pour filtrer · ENTRÉE pour lancer');
     ctx.fillText(hint, w / 2, by + btnH + hintH / 2 + 4);
   }
 
@@ -1000,7 +1017,7 @@ export class Garage {
     ctx.textBaseline = 'middle';
     ctx.font = '500 13px system-ui, sans-serif';
     for (const p of this.players) {
-      const label = `${p.name}${p.id === this.you ? ' (you)' : ''}`;
+      const label = `${p.name}${p.id === this.you ? ' (toi)' : ''}`;
       const cw = ctx.measureText(label).width + 42;
       if (x + cw > w - 30 && x > 30) { x = (w - Math.min(maxW, this.players.length * 130)) / 2; cy += chipH + gapX; }
       roundRectPath(ctx, x, cy, cw, chipH, 13);
