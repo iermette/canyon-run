@@ -71,23 +71,25 @@ export class Car {
     this.vehicle = vehicle;
   }
 
-  reset() {
-    const start = this.world.carStart();
-    this.x = start.x;
-    this.y = start.y;
-    this.angle = start.angle; // heading, radians (0 = +x)
+  // Place the car at an arbitrary pose (checkpoint respawn after a crash).
+  respawnAt(pose) {
+    this.x = pose.x;
+    this.y = pose.y;
+    this.angle = pose.angle; // heading, radians (0 = +x)
     this.speed = 0;
     this.sinking = 0; // 0..1, set by the splash reset (the car slips under)
     this.knockX = 0;  // shove from a car bump (see bump.js), decays in update
     this.knockY = 0;
     this.drift = 0;
     this.slip = 0;
-    this.velAngle = start.angle; // velocity starts aligned with the heading
+    this.velAngle = pose.angle; // velocity starts aligned with the heading
     this.braking = false;
     this.turnLeft = false;
     this.turnRight = false;
     this.flashTimer = 0;
   }
+
+  reset() { this.respawnAt(this.world.carStart()); }
 
   // Restore the two NOS charges for a fresh race (called by main.js at start).
   resetNOS() { this.nos = new NOS(); }

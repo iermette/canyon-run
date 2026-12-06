@@ -206,6 +206,30 @@ export function drawDashboard(ctx, w, h, opts = {}) {
   _rpmShown += (engineRpm(speedKmh, topKmh) - _rpmShown) * Math.min(1, RPM_LAG * dt);
   _speedShown += (speedKmh - _speedShown) * Math.min(1, SPEED_LAG * dt);
 
+  // Mobile compact mode: no panel background at all — a small semi-transparent
+  // cluster (tach | digital km/h | speedo) sitting close together at the bottom
+  // centre, so the instruments stop eating screen real estate on phones.
+  if (opts.compact) {
+    ctx.save();
+    ctx.globalAlpha = 0.62;
+    const r = Math.min(h * 0.10, w * 0.125, 50);
+    const cy = h - r - 8;
+    // Tight cluster: the two dials nearly touch, digital readout in the gap.
+    drawTachometer(ctx, w / 2 - r * 1.45, cy, r, _rpmShown);
+    drawSpeedometer(ctx, w / 2 + r * 1.45, cy, r, _speedShown, { maxKmh, label: 'km/h' });
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const ds = Math.min(r * 0.72, 34);
+    ctx.font = `700 ${ds}px "Courier New", monospace`;
+    ctx.fillStyle = AMBER;
+    ctx.fillText(String(Math.round(_speedShown)), w / 2, cy - ds * 0.16);
+    ctx.font = `600 ${Math.max(9, ds * 0.3)}px system-ui, sans-serif`;
+    ctx.fillStyle = 'rgba(232,237,244,0.6)';
+    ctx.fillText('KM/H', w / 2, cy + ds * 0.58);
+    ctx.restore();
+    return;
+  }
+
   // Pod: rounded-top panel flush with the bottom of the screen.
   const portrait = h > w * 1.15;
   const ph = dashPodH(w, h);

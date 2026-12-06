@@ -7,11 +7,16 @@ const PREVENT_DEFAULT_KEYS = new Set([
 // 'Unidentified' e.code; derive a stable code from e.key so held/pressed
 // lookups behave exactly like physical keys.
 function eventCode(e) {
-  if (e.code && e.code !== 'Unidentified') return e.code;
-  if (e.key === 'Enter') return 'Enter';
-  if (e.key === 'Backspace') return 'BackSpace';
-  if (e.key && e.key.length === 1) return 'Key' + e.key.toUpperCase();
-  return '';
+  let code = '';
+  if (e.code && e.code !== 'Unidentified') code = e.code;
+  else if (e.key === 'Enter') code = 'Enter';
+  else if (e.key === 'Backspace') code = 'BackSpace';
+  else if (e.key && e.key.length === 1) code = 'Key' + e.key.toUpperCase();
+  // Physical keyboards report the backspace key as e.code === 'Backspace'
+  // (lowercase s); the game's codes use 'BackSpace'. Normalize so that
+  // wasPressed('BackSpace') matches — otherwise text can never be corrected.
+  if (code === 'Backspace') return 'BackSpace';
+  return code;
 }
 
 // Keyboard state. `held` tracks keys currently down, `pressed` tracks

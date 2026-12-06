@@ -111,7 +111,7 @@ if (deep) {
   check('all four wheels in = plouf', r.wet === 4 && r.sunk, `wet=${r.wet}`);
 }
 
-// --- 5. a plunge on the bridge sends you back to the start line -------------
+// --- 5. a plunge on the bridge sends you back to the last checkpoint ---------
 {
   const start = world.carStart();
   const car = new Car(world, sports);
@@ -139,9 +139,16 @@ if (deep) {
     sinking = Math.max(sinking, car.sinking);
   }
   check('the car slips under', sinking > 0.99, `max sinking=${sinking.toFixed(2)}`);
-  check('back on the grid', gs.state === State.PLAYING &&
-    Math.abs(car.x - start.x) < 1 && Math.abs(car.y - start.y) < 1,
-    `at ${car.x.toFixed(0)},${car.y.toFixed(0)} want ${start.x},${start.y}`);
+  // Respawn is checkpoint-based now: the car lands on dry ground at the last
+  // checkpoint passed — never further than one checkpoint interval behind.
+  const crashS = world.trackInfoAt(splashed.x, splashed.y).s;
+  check('back on the road (dry ground)', gs.state === State.PLAYING &&
+    waterContact(car, world).wet === 0,
+    `at ${car.x.toFixed(0)},${car.y.toFixed(0)}`);
+  const backS = world.trackInfoAt(car.x, car.y).s;
+  check('respawn is the last checkpoint behind the splash (not the start)',
+    backS <= crashS + 1 && backS >= crashS - 1250,
+    `crash s=${crashS.toFixed(0)} respawn s=${backS.toFixed(0)}`);
   check('car surfaced again', car.sinking === 0);
   check('timer keeps running through the swim', gs.time > 12.5, `t=${gs.time.toFixed(1)}`);
 
@@ -159,7 +166,8 @@ if (deep) {
   gs.crash({ x: 100, y: 100 });
   check('crash stays a crash', gs.state === State.CRASHED && gs.fx === null && gs.crashKind === 'crash');
   for (let i = 0; i < 400 && gs.state === State.CRASHED; i++) gs.update(1 / 120, world);
-  check('crash respawns at the start too', car.x === start.x && car.y === start.y);
+  // A crash before the first checkpoint (s < 1200) still lands on the start line.
+  check('crash before the first checkpoint respawns at the start', car.x === start.x && car.y === start.y);
   check('crash never sinks the car', car.sinking === 0);
 }
 

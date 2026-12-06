@@ -40,6 +40,7 @@ const ENDING_MS = 3000;    // the synchronized 3-2-1 shown on every screen
 const MAX_PLAYERS = 15;
 const FAMILY_COUNT = 5;    // must stay in sync with FAMILY_COUNT in src/families.js
 const CIRCUIT_WINDOW_MS = 30000; // the decider gets this long to set the circuit
+const CONFIRM_WINDOW_MS = 50000; // per-player vehicle confirmation window (mp)
 const POINTS = [10, 7, 5, 3, 1, 1, 1, 1, 1, 1]; // 1st..10th, then 1
 
 class Room {
@@ -55,6 +56,11 @@ class Room {
     this.deciderId = null;
     this.circuitDeadline = 0; // ms timestamp, 0 = window closed
     this.circuitTimer = null;
+    // Per-player vehicle confirmation: confirmations are independent — the first
+    // one opens a CONFIRM_WINDOW_MS window for everyone else; when all players
+    // have confirmed (or the window expires) the round begins.
+    this.confirmDeadline = 0;
+    this.confirmTimer = null;
     this.circuitConfig = null; // validated/random config for the round
     // Per-circuit records: the in-memory store shared by every room in the
     // process (resets on server restart — deliberately no file persistence).
@@ -139,12 +145,21 @@ class Room {
         break;
       }
 
-      case 'ready':
+      case 'ready': {
         if (this.phase !== 'lobby') return;
         p.vehicleId = typeof msg.vehicleId === 'string' ? msg.vehicleId.slice(0, 32) : p.vehicleId;
         p.ready = true;
+        // First confirmation of the round opens the window for everyone else.
+        if (this.circuitDeadline === 0) this.openConfirmWindow();
         for (const q of this.players.values()) this.sendLobbyTo(q);
+        // Everyone confirmed: no need to wait the window out — start now.
+        if (this.circuitDeadline === 0 && [...this.players.values()].every((q) => q.ready)) {
+          if (this.confirmTimer) { clearTimeout(this.confirmTimer); this.confirmTimer = null; }
+          this.confirmDeadline = 0;
+          this.beginCircuit();
+        }
         break;
+      }
 
       case 'vehicle':
         // Garage selection changed. Remembered for the next countdown even
@@ -275,6 +290,23 @@ class Room {
     this.circuitDeadline = Date.now() + CIRCUIT_WINDOW_MS;
     this.broadcast({ t: 'circuit', deciderId: this.deciderId, deadline: this.circuitDeadline });
     this.circuitTimer = setTimeout(() => this.onCircuitTimeout(), CIRCUIT_WINDOW_MS);
+  }
+
+  // First vehicle confirmation of the round opens a CONFIRM_WINDOW_MS window for
+  // everyone else: each player confirms their OWN car independently — one player's
+  // confirmation never locks anyone else in. When all have confirmed, or the window
+  // expires, the round begins with whatever pick each player has.
+  openConfirmWindow() {
+    if (this.phase !== 'lobby' || this.confirmDeadline > 0) return;
+    this.confirmDeadline = Date.now() + CONFIRM_WINDOW_MS;
+    if (this.confirmTimer) clearTimeout(this.confirmTimer);
+    const t = setTimeout(() => {
+      this.confirmTimer = null;
+      this.confirmDeadline = 0;
+      if (this.phase !== 'lobby') return;
+      this.beginCircuit(); // window expired: the round starts with everyone's current pick
+    }, CONFIRM_WINDOW_MS);
+    if (t && typeof t.unref === 'function') t.unref(); // never keep a process alive for 50s
   }
 
   // Any live value from the decider: relay it to the other players (they follow).
@@ -538,13 +570,15 @@ class Room {
     if (this.graceTimer) { clearTimeout(this.graceTimer); this.graceTimer = null; }
     if (this.endingTimer) { clearTimeout(this.endingTimer); this.endingTimer = null; }
     if (this.circuitTimer) { clearTimeout(this.circuitTimer); this.circuitTimer = null; }
+    if (this.confirmTimer) { clearTimeout(this.confirmTimer); this.confirmTimer = null; }
+    this.confirmDeadline = 0;
   }
 
   sendLobbyTo(p) {
     const players = [...this.players.values()].map((q) => ({
       id: q.id, name: q.name, vehicleId: q.vehicleId, ready: q.ready, color: q.color,
     }));
-    p.ws.send(JSON.stringify({ t: 'lobby', phase: this.phase, you: p.id, family: this.family, round: this.round, players }));
+    p.ws.send(JSON.stringify({ t: 'lobby', phase: this.phase, you: p.id, family: this.family, round: this.round, confirmUntil: this.confirmDeadline, players }));
   }
 
   broadcast(obj) {
@@ -553,4 +587,4 @@ class Room {
   }
 }
 
-module.exports = { Room, COUNTDOWN_MS, GRACE_MS, ENDING_MS, FAMILY_COUNT };
+module.exports = { Room, COUNTDOWN_MS, GRACE_MS, ENDING_MS, FAMILY_COUNT, CONFIRM_WINDOW_MS };

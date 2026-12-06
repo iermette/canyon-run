@@ -51,7 +51,8 @@ export class GameState {
   }
 
   // Two opposite wheels in the drink: same penalty as a crash (respawn at the
-  // start line) but the car sinks under with a plouf! instead of a crash ring.
+  // last checkpoint passed) but the car sinks under with a plouf! instead of a
+  // crash ring.
   splash(point) {
     if (this.state !== State.PLAYING) return;
     this.sendBackToStart(point, 'splash');
@@ -91,7 +92,10 @@ export class GameState {
         this.car.sinking = clamp((SPLASH_RESET_DELAY - this.crashTimer) / SINK_SECONDS, 0, 1);
       }
       if (this.crashTimer <= 0) {
-        this.car.reset(); // back to the start
+        // Back on the road at the last checkpoint passed, not the start line.
+        const pose = world.respawnAt ? world.respawnAt(this.car.x, this.car.y) : null;
+        if (pose) this.car.respawnAt(pose);
+        else this.car.reset();
         this.state = State.PLAYING;
       }
     }
@@ -158,7 +162,7 @@ export class GameState {
 
     // centered state messages
     if (this.state === State.CRASHED) {
-      const back = `Back to the start in ${Math.max(0, this.crashTimer).toFixed(1)}s...`;
+      const back = `Back to the last checkpoint in ${Math.max(0, this.crashTimer).toFixed(1)}s...`;
       if (this.crashKind === 'splash') this.drawBanner(ctx, w / 2, h * 0.3, SPLASH_WORD, back, '#5fd8ff');
       else this.drawBanner(ctx, w / 2, h * 0.3, 'CRASHED!', back, '#ff5a4e');
     } else if (this.state === State.FINISHED) {

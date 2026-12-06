@@ -100,7 +100,7 @@ net.on('lobby', (m) => {
   finishedTimes.clear();
   remotes.clear();
   bumpCooldowns.clear();
-  garage.setLobby(m.players, m.you, m.family);
+  garage.setLobby(m.players, m.you, m.family, m.confirmUntil);
   garage.raceInProgress = m.phase !== 'lobby';
   if (m.phase === 'lobby') {
     // Preview the track everyone will race on. The road widens with the
@@ -220,6 +220,14 @@ const driftFX = new DriftFX(); // tire smoke + skid marks (local player only)
 const camera = new Camera();
 camera.snapTo(car.x, car.y);
 resize(); // re-run now that camera exists (sets mobile zoom)
+// Keep the canvas backing store in sync with the viewport. Without this, rotating
+// a phone leaves the old bitmap stretched by CSS into the new aspect ratio:
+// distorted rendering AND hit rects drawn in stale coordinates (the user's
+// "ratio pas pris en compte" on Android landscape). resize fires on rotation;
+// orientationchange is the legacy belt-and-braces for older WebViews, delayed a
+// tick so innerWidth/innerHeight have settled.
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 80));
 const input = new Input();
 // Mobile touch layer: on-screen buttons feed the very same Input codes as the
 // keyboard (see src/touch.js). Dragging the garage list scrolls it; in mp a
@@ -298,8 +306,9 @@ canvas.addEventListener('click', (e) => {
     net.send({ t: 'vehicle', vehicleId: garage.selected.id });
   } else if (action === 'confirm') {
     if (mode === 'solo') openCircuitMenuSolo();
+    // MP: confirming is per-player — the server starts the round when everyone
+    // has confirmed (or the window expires). Already confirmed? Nothing to do.
     else if (!garage.localReady) { garage.localReady = true; net.send({ t: 'ready', vehicleId: garage.selected.id }); }
-    else { openCircuitMenuMp(); net.send({ t: 'start' }); }
   }
 });
 
@@ -314,12 +323,6 @@ function openCircuitMenuSolo() {
   phase = 'circuit';
   circuitMenu.setMode('solo');
   circuitMenu.setDecider(true, 0);
-  refreshCircuitRecords();
-}
-function openCircuitMenuMp() {
-  phase = 'circuit';
-  circuitMenu.setMode('mp');
-  circuitMenu.setDecider(false, 0); // until the server broadcasts the real decider
   refreshCircuitRecords();
 }
 function confirmCircuitSolo() {
@@ -443,7 +446,8 @@ function frameBody(now, dt) {
     } else if (action === 'confirm' && mode === 'solo') openCircuitMenuSolo();
     else if (mode === 'mp' && action === 'ready') net.send({ t: 'ready', vehicleId: garage.selected.id });
     else if (mode === 'mp' && action === 'vehicle') net.send({ t: 'vehicle', vehicleId: garage.selected.id });
-    else if (mode === 'mp' && action === 'start') { openCircuitMenuMp(); net.send({ t: 'start' }); }
+    // MP round start is server-driven now: each player confirms their own car and
+    // the room begins once everyone has (or the 50s window expires).
     else if (mode === 'mp' && action === 'draw') net.send({ t: 'draw' });
   } else if (phase === 'circuit') {
     dispatchCircuitAction(circuitMenu.update(input));
@@ -604,6 +608,7 @@ function frameBody(now, dt) {
       topKmh: st ? (st.topSpeed || st.maxSpeed || 0) : 0,
       nosCap: st ? (st.nosCap || 0) : 0,
       dt,
+      compact: touch.enabled, // phones: no black pod, small semi-transparent cluster
     });
     // Grace countdown: the first car crossed the line; late racers can still cross.
     if (raceEndingUntil > 0) drawGraceOverlay(ctx, w, raceEndingUntil, now);

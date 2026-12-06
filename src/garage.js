@@ -151,9 +151,10 @@ export class Garage {
 
   get selected() { return this.list[this.cursor] || VEHICLES[0]; }
 
-  setLobby(players, you, family) {
+  setLobby(players, you, family, confirmUntil) {
     this.players = players || [];
     this.you = you || null;
+    this.confirmUntil = confirmUntil || 0; // server's per-player confirmation window (mp)
     if (typeof family === 'number' && family >= 0 && family < FAMILIES.length
         && this.mpDrawnFamily !== family) {
       // A new shared draw arrived, or a late joiner inherits the room's draw.
@@ -271,8 +272,10 @@ export class Garage {
     if (this.mode === 'mp' && this.raceInProgress) return null; // wait for the round to end
     if (input.wasPressed('Enter') || input.wasPressed('NumpadEnter') || input.wasPressed('Space')) {
       if (this.mode === 'solo') return 'confirm';
+      // MP: each player confirms their OWN car. The server starts the round once
+      // everyone has confirmed (or the 50s window expires) — no more "start for all".
       if (!this.localReady) { this.localReady = true; return 'ready'; }
-      return 'start';
+      return null;
     }
     return null;
   }
@@ -943,7 +946,7 @@ export class Garage {
     if (this.mode === 'mp') {
       if (this.raceInProgress) return 'RACE IN PROGRESS';
       const me = this.players.find((p) => p.id === this.you);
-      return (me && me.ready) ? 'START FOR ALL  ▸' : 'READY  ▸';
+      return (me && me.ready) ? 'CONFIRMED ✓ (WAITING…)' : 'CONFIRM MY CAR  ▸';
     }
     return 'START RACE  ▸';
   }
@@ -979,8 +982,13 @@ export class Garage {
     ctx.font = '500 12px system-ui, sans-serif';
     ctx.fillStyle = 'rgba(232,237,244,0.6)';
     const narrow = w < 780;
+    // MP confirmation window: once a player has confirmed, the server gives
+    // everyone 50s to confirm their own car — show the countdown while it runs.
+    const confirmLeft = this.confirmUntil ? Math.max(0, Math.ceil((this.confirmUntil - Date.now()) / 1000)) : 0;
     const hint = this.mode === 'mp'
-      ? (narrow ? `tap READY, then START · share ${this.shareUrl}` : `↑ ↓ list · type to search · click the map to filter · ENTER ready/start     ·     share ${this.shareUrl}`)
+      ? (confirmLeft > 0
+          ? `${confirmLeft}s to confirm your car · share ${this.shareUrl}`
+          : (narrow ? `tap CONFIRM MY CAR · share ${this.shareUrl}` : `↑ ↓ list · type to search · click the map to filter · ENTER confirms your car     ·     share ${this.shareUrl}`))
       : (narrow ? 'type to search · tap to start' : '↑ ↓ list · type to search · click the map to filter · ENTER start');
     ctx.fillText(hint, w / 2, by + btnH + hintH / 2 + 4);
   }

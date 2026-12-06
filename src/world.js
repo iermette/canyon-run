@@ -37,6 +37,17 @@ const FINISH_S = 7350;      // arc length of the finish line (classic track)
 const START_LINE_S = 100;   // arc length of the start banner
 const CAR_START_S = 30;     // where the car spawns (just behind the start line)
 
+// Checkpoints for crash/splash respawns: every section boundary plus a fixed grid
+// along the track, so hitting an obstacle sends the car back to the last point it
+// passed — never further than one checkpoint behind.
+const CHECKPOINT_GAP = 1200; // arc-length spacing of the on-track checkpoints
+function makeCheckpoints(sections, total) {
+  const cps = new Set();
+  for (const sec of sections) if (sec.from > 0 && sec.from < total - 300) cps.add(Math.round(sec.from));
+  for (let s = CHECKPOINT_GAP; s < total - 300; s += CHECKPOINT_GAP) cps.add(s);
+  return [...cps].sort((a, b) => a - b);
+}
+
 function buildCenterline(raw) {
   const pts = raw.map(([x, y]) => ({ x, y }));
   const cum = [0];
@@ -451,6 +462,7 @@ function buildClassicWorld(opts) {
   const cl = buildCenterline(CLASSIC_WAYPOINTS);
   const sections = CLASSIC_SECTIONS.map((s) => ({ ...s, width: s.width * f }));
   const chunks = sections.map((sec) => ({ ...sec, pts: chunkPoints(cl, sec.from, sec.to) }));
+  const checkpoints = makeCheckpoints(sections, cl.total);
 
   // Obstacles on or near the track (>= 3 required).
   const barrierPos = placeOnTrack(cl, 5500, -34);
@@ -478,6 +490,16 @@ function buildClassicWorld(opts) {
 
     carStart() {
       const p = pointAt(cl, CAR_START_S);
+      return { x: p.x, y: p.y, angle: p.angle };
+    },
+
+    // Respawn pose after a crash/splash: the last checkpoint passed (by arc
+    // length), not the start line. Before the first one -> the spawn point.
+    respawnAt(x, y) {
+      const info = trackInfoAt(cl, sections, x, y);
+      let cpS = CAR_START_S;
+      for (const c of checkpoints) { if (c <= info.s + 1e-6) cpS = c; else break; }
+      const p = pointAt(cl, cpS);
       return { x: p.x, y: p.y, angle: p.angle };
     },
 
@@ -519,6 +541,7 @@ function buildGeneratedWorld(seed, opts) {
     { name: 'FINISH', from: b1,   to: Infinity, width: 480 * f, color: '#4d525e' },
   ];
   const chunks = sections.map((sec) => ({ ...sec, pts: chunkPoints(cl, sec.from, sec.to) }));
+  const checkpoints = makeCheckpoints(sections, cl.total);
 
   // A second RNG stream so the dressing is decorrelated from the walk itself.
   const rnd = mulberry32(seed ^ 0x9e3779b9);
@@ -537,6 +560,16 @@ function buildGeneratedWorld(seed, opts) {
 
     carStart() {
       const p = pointAt(cl, CAR_START_S);
+      return { x: p.x, y: p.y, angle: p.angle };
+    },
+
+    // Respawn pose after a crash/splash: the last checkpoint passed (by arc
+    // length), not the start line. Before the first one -> the spawn point.
+    respawnAt(x, y) {
+      const info = trackInfoAt(cl, sections, x, y);
+      let cpS = CAR_START_S;
+      for (const c of checkpoints) { if (c <= info.s + 1e-6) cpS = c; else break; }
+      const p = pointAt(cl, cpS);
       return { x: p.x, y: p.y, angle: p.angle };
     },
 
