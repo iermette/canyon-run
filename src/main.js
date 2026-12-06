@@ -411,6 +411,9 @@ window.__canyonRun = {
   get garage() { return garage; },
   get circuitMenu() { return circuitMenu; },
   get mode() { return mode; },
+  // Dev-only: force the MP scoreboard phase with synthetic data (used by the
+  // screenshot harness to review podium readability without a full round).
+  showScoreboard(data) { phase = 'scoring'; scoreData = data; },
 };
 
 let last = performance.now();
@@ -734,12 +737,23 @@ function drawPodium(ctx, w, yTop, ph, entries) {
   // Strip background: flag art cover-fitted, then a dark scrim so text reads.
   const img = finishFlagImg;
   if (img.complete && img.naturalWidth > 0) {
+    // Cover-fit CLIPPED to the strip: without the clip a mismatched aspect
+    // overflows the banner and paints the flag over the whole scoreboard.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, yTop, w, ph);
+    ctx.clip();
     const s = Math.max(w / img.naturalWidth, ph / img.naturalHeight);
     const dw = img.naturalWidth * s, dh = img.naturalHeight * s;
     ctx.drawImage(img, (w - dw) / 2, yTop + (ph - dh) / 2, dw, dh);
+    ctx.restore();
   }
   ctx.fillStyle = 'rgba(8,10,14,0.62)';
   ctx.fillRect(0, yTop, w, ph);
+  // Name-row band: pilot names sit on a solid dark strip instead of the flag
+  // art's bottom edge (keeps them readable on any flag pattern).
+  ctx.fillStyle = 'rgba(8,10,14,0.75)';
+  ctx.fillRect(0, yTop + ph - 16, w, 16);
 
   // Layout: top zone for the trophy, bottom zone for the three blocks + name row.
   const th = Math.min(ph * 0.45, 72);            // trophy zone height
@@ -810,30 +824,40 @@ function drawScoreboard(ctx, w, h, data, meId) {
   ctx.font = '14px "Courier New", monospace';
   ctx.fillText('trié par ordre d\'arrivée · statistiques cumulées', w / 2, 76);
 
-  // Top-3 podium (flag + trophy, ComfyUI assets): banner strip under the title;
-  // everything below shifts down by its height when there are finishers to show.
+  // Vertical flow with an explicit cursor: every text group gets its own band and
+  // a guaranteed gap before the next one, so nothing ever lands on top of
+  // anything else (the records line used to sit 6px above the column headers).
+  let y = 90;
   const rows = data.results || [];
   const podEntries = rows.filter((r) => r.order >= 1 && r.order <= 3);
-  let shift = 0;
-  if (podEntries.length > 0) {
-    drawPodium(ctx, w, 88, podiumHeight(h), podEntries);
-    shift = podiumHeight(h);
-  }
 
   // Per-circuit records (the server's in-memory store, shared across rooms):
-  // one line under the title, records set during THIS round starred.
+  // one line under the title on its own translucent panel, records set during
+  // THIS round starred.
   const recs = data.records || [];
   if (recs.length > 0) {
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(0.04 * w, y, 0.92 * w, 24);
     const newNames = new Set((data.newRecords || []).map((n) => String(n.name).toLowerCase()));
     const parts = recs.slice(0, 3).map((r, i) =>
       `${i + 1}. ${r.name || '?'}${newNames.has(String(r.name).toLowerCase()) ? ' ★' : ''} ${fmtTime(r.time)}`);
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffd23e';
     ctx.font = 'bold 13px "Courier New", monospace';
-    ctx.fillText(`RECORDS CIRCUIT — ${parts.join('   ')}${recs.length > 3 ? ' …' : ''}`, w / 2, 98 + shift);
+    ctx.fillText(`RECORDS CIRCUIT — ${parts.join('   ')}${recs.length > 3 ? ' …' : ''}`, w / 2, y + 16);
+    y += 30;
   }
 
-  const top = 112 + shift;
+  // Top-3 podium (flag + trophy, ComfyUI assets): banner strip under the records
+  // band; the table below starts after it.
+  if (podEntries.length > 0) {
+    drawPodium(ctx, w, y, podiumHeight(h), podEntries);
+    y += podiumHeight(h) + 8;
+  }
+
+  const top = y + 24; // first table row's top edge; the header band sits above it
+  ctx.fillStyle = 'rgba(255,255,255,0.05)';
+  ctx.fillRect(0.04 * w, top - 20, 0.92 * w, 18);
   const rowH = 38;
   const maxRows = Math.max(1, Math.min(rows.length, Math.floor((h - top - 110) / rowH)));
   const cols = [
@@ -876,9 +900,13 @@ function drawScoreboard(ctx, w, h, data, meId) {
 
   const me = data.totals ? data.totals[meId] : null;
   if (me) {
+    // Clamped above the "Suivant" button so a long table can't push it off-screen.
+    const cy = Math.min(top + maxRows * rowH + 24, h - 46 - 30 - 16);
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(0.04 * w, cy - 14, 0.92 * w, 20);
     ctx.fillStyle = '#8b93a7';
     ctx.font = '13px "Courier New", monospace';
-    ctx.fillText(`Ton cumul : ${me.points} pts · ${me.wins} victoire(s) · ${me.races} course(s)`, 0.05 * w, top + maxRows * rowH + 24);
+    ctx.fillText(`Ton cumul : ${me.points} pts · ${me.wins} victoire(s) · ${me.races} course(s)`, 0.05 * w, cy);
   }
 
   // "Suivant" button (any click / Enter also works).
@@ -901,6 +929,13 @@ function drawScoreboard(ctx, w, h, data, meId) {
 function drawSoloRecords(ctx, w, h, recs, isNew) {
   const baseY = h * 0.3 + 84;
   ctx.save();
+  // Translucent backing panel so the list reads over whatever world is behind
+  // it (the finish screen draws on top of the live scene).
+  const nRows = Math.min(3, recs.length);
+  const lines = (isNew ? 1 : 0) + Math.max(1, nRows);
+  const pw = Math.min(640, w - 40);
+  ctx.fillStyle = 'rgba(8,10,14,0.72)';
+  ctx.fillRect(w / 2 - pw / 2, baseY - 30, pw, lines * 20 + 26);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
   let y = baseY;
