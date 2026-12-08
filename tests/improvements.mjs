@@ -13,6 +13,7 @@ import { DriftScore, NEAR_MISS_POINTS, NOS_PER_SCORE, MAX_NOS_BONUS, COMBO_STEP,
 import { GhostRecorder, ghostPoseAt, GhostStore, SAMPLE_HZ } from '../src/ghost.js';
 import { drawDashboard, resetNeedles, debugNeedles, engineRpm } from '../src/speedometer.js';
 import { fadeAlpha } from '../src/utils.js';
+import { CountdownRevs, EngineAudio, REV_IDLE, REV_CEIL } from '../src/engineaudio.js';
 
 let fails = 0;
 function ok(cond, msg) {
@@ -244,6 +245,31 @@ console.log('\n-- idée 10 : fondu de transition --');
   let mono = true;
   for (let t = 0; t <= 260; t += 13) if (fadeAlpha(t + 13, 260) > fadeAlpha(t, 260)) mono = false;
   ok(mono, 'alpha décroissant monotone');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n-- bonus : bruit moteur + réving sur place --');
+{
+  // Réving sur place : la pédale enfoncée fait monter le régime, relâchée il retombe.
+  const revs = new CountdownRevs();
+  ok(revs.rpm === REV_IDLE, `départ au ralenti (${revs.rpm} tr/min)`);
+  for (let i = 0; i < 120; i++) revs.update(1 / 60, 1); // 2 s pleine pédale
+  ok(revs.rpm === REV_CEIL, `pleine pédale 2 s → plafond de réving (${revs.rpm})`);
+  for (let i = 0; i < 300; i++) revs.update(1 / 60, 0); // 5 s relâché
+  ok(revs.rpm === REV_IDLE, 'pédale relâchée → retour au ralenti');
+  revs.reset();
+  for (let i = 0; i < 10; i++) revs.update(1 / 60, -1); // frein : pas de montée
+  ok(revs.rpm === REV_IDLE, 'frein/pédale arrière ne fait pas monter le régime');
+  let mono = true;
+  const r2 = new CountdownRevs();
+  for (let i = 0; i < 60; i++) { const before = r2.rpm; r2.update(1 / 60, 1); if (r2.rpm < before) mono = false; }
+  ok(mono && r2.rpm > REV_IDLE, 'montée monotone tant que la pédale est enfoncée');
+
+  // EngineAudio sous Node : pas d'AudioContext → tout doit être un no-op sûr.
+  const eng = new EngineAudio();
+  let threw = false;
+  try { eng.unlock(); eng.setRpm(4000, 1); eng.setRpm(NaN, -2); eng.silence(); } catch { threw = true; }
+  ok(!threw && eng.dead === true, 'EngineAudio headless : unlock/setRpm/silence sans Plantage, marque dead');
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);

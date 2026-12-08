@@ -14,6 +14,8 @@ Idées validées (2026-12-08). Chaque idée est codée, testée, puis marquée �
 | 8 | Particules de vitesse (streaks + poussière hors-piste) | Game feel | ✅ fait | tests/improvements.mjs : streaks à grande vitesse, expiration au ralentie, poussière hors-piste finie et expirée |
 | 9 | Aiguille RPM avec overshoot (spring) + vibration redline | Game feel | ✅ fait | tests/improvements.mjs : overshoot mesuré (8326 > 7600), stabilisation, pas de NaN/divergence |
 | 10 | Transitions de phase animées (fondu/wipe ~250 ms) | Game feel | ✅ fait | tests/improvements.mjs : opaque → 50 % → transparent, durée nulle = pas de fondu, monotone |
+| 11 | Bruit de moteur calé sur le régime | Game feel | ✅ fait | src/engineaudio.js (synthèse Web Audio : pitch = rpm/30 Hz) ; smoke navigateur sans erreur JS, course à 285 km/h |
+| 12 | Réving sur place avant le GO (accélération moteur sans avancer) | Gameplay | ✅ fait | tests/improvements.mjs : montée monotone → plafond 7900, retour ralenti, frein inerte ; capture : aiguille au rouge pendant « En garde », voiture figée à 0 km/h |
 
 ## Journal des avancés
 
@@ -28,3 +30,17 @@ Nouveaux modules : `src/driftscore.js` (idées 1+2), `src/events.js` (idée 4), 
 Preuve : `node tests/improvements.mjs` — 67 assertions, tout vert ; suite complète
 (`npm test`) verte ; smoke navigateur Playwright (port 8199) sans aucune erreur JS,
 course jouable à 349 km/h.
+
+### 2026-12-08 — bruit moteur + réving sur place (idées 11+12)
+
+Nouveau module `src/engineaudio.js` : synthèse Web Audio zéro dépendance (scie +
+sous-octave carrée → lowpass, pitch calé sur rpm/30 Hz), déverrouillé au premier
+geste utilisateur ; `CountdownRevs` (pur, testable) fait monter le régime tant que
+la pédale est enfoncée avant le GO — son + aiguille (`rpmOverride` du compte-tours)
+sans toucher à la physique : la voiture reste figée sur la grille. Silence propre
+hors phases countdown/racing.
+
+Preuve : 6 nouvelles assertions dans tests/improvements.mjs (montée monotone,
+plafond 7900, retour au ralenti, frein inerte, no-op headless) ; suite complète
+verte ; smoke navigateur sans erreur JS, capture montrant l'aiguille au rouge
+pendant le compte à rebours avec la voiture à 0 km/h.

@@ -14,7 +14,7 @@ import { CircuitMenu } from './circuitmenu.js';
 import { Net } from './net.js';
 import { Remotes } from './remotes.js';
 import { loadTextures } from './textures.js';
-import { drawDashboard, resetNeedles } from './speedometer.js';
+import { drawDashboard, resetNeedles, engineRpm } from './speedometer.js';
 import { makeConfig } from './circuitgen.js';
 import { RecordsStore, circuitKey, fmtTime } from './records.js';
 import { TitleMusic } from './titlemusic.js';
@@ -25,6 +25,7 @@ import { draftTarget, DRAFT_DRAG_MULT } from './draft.js';            // idée 3
 import { GhostRecorder, ghostPoseAt, GhostStore } from './ghost.js';  // idée 5 : fantôme du record perso
 import { SpeedFX } from './speedfx.js';                               // idée 8 : particules de vitesse
 import { fadeAlpha } from './utils.js';                                // idée 10 : fondu de transition
+import { EngineAudio, CountdownRevs } from './engineaudio.js';           // bruit moteur calé sur le régime + réving sur place
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -279,6 +280,8 @@ introImg.src = 'assets/intro.png';
 // enables it (see introGesture); the gesture that unlocks sound is consumed so the theme
 // is actually heard before entering the garage.
 const titleMusic = new TitleMusic('assets/Checkpoint Alpha.mp3');
+const engineAudio = new EngineAudio();   // synthèse Web Audio : le pitch suit le compte-tours
+const countdownRevs = new CountdownRevs(); // réving sur place avant le GO (pas de physique)
 titleMusic.start(); // best-effort: resolves false when blocked, no side effect
 
 // Finish-line assets (ComfyUI-generated, tools/gen_finish.mjs): checkered flag +
@@ -481,6 +484,8 @@ function frameBody(now, dt) {
   // Idées 7+10 : détection de changement de phase → flash/shake au GO + fondu.
   if (phase !== lastPhase) {
     if (phase === 'racing') { goFlashUntil = now + GO_FLASH_MS; camera.shake(16); }
+    if (phase === 'countdown') countdownRevs.reset(); // nouveau décompte : régime au ralenti
+    if (phase !== 'countdown' && phase !== 'racing') engineAudio.silence(); // garage/menu/tableau : plus de moteur
     lastPhase = phase;
     phaseChangedAt = now;
   }
@@ -505,11 +510,16 @@ function frameBody(now, dt) {
     dispatchCircuitAction(circuitMenu.update(input));
   } else if (phase === 'countdown') {
     gameState.update(dt, world); // checkered countdown display
+    // Réving sur place : la pédale enfoncée fait monter le régime (son + aiguille),
+    // relâchée il retombe au ralenti. La voiture reste figée — pas de physique ici.
+    const thr = input.readDrive().throttle;
+    engineAudio.setRpm(countdownRevs.update(dt, thr), thr > 0 ? 1 : 0.25);
     if (gameState.state !== State.COUNTDOWN) phase = 'racing'; // solo GO (mp waits for the server's 'go')
   } else if (phase === 'racing') {
     waterWarn = false;
     turboState = null;
     draftActive = false; // idée 3 : recalculé plus bas si un rival est dans la fenêtre
+    if (gameState.state !== State.PLAYING) engineAudio.silence(); // course finie / crash-restart : on coupe le moteur
     // Signals + headlight (point 3): X left, C flash, V right. Held keys are
     // set every frame; the headlight flash is a single press.
     car.turnLeft = input.isDown('KeyX');
@@ -534,7 +544,15 @@ function frameBody(now, dt) {
       // Idée 3 (MP) : slipstream — se coller au train d'un rival réduit la traînée.
       draftActive = mode === 'mp' && net.connected && draftTarget(world, car, remotes, now) !== null;
       const raceMods = currentEvent.mods || {};
-      car.update(dt, { ...input.readDrive(), turbo, mods: draftActive ? { ...raceMods, dragMult: DRAFT_DRAG_MULT } : raceMods }, surface);
+      const driveNow = input.readDrive();
+      car.update(dt, { ...driveNow, turbo, mods: draftActive ? { ...raceMods, dragMult: DRAFT_DRAG_MULT } : raceMods }, surface);
+      // Bruit moteur calé sur le régime : le pitch suit le compte-tours (boîte 6 rapports).
+      {
+        const stv = car.vehicle && car.vehicle.stats;
+        const kmhF = stv && stv.kmhPerUnit ? stv.kmhPerUnit : 1;
+        engineAudio.setRpm(engineRpm(car.speed * kmhF, stv ? (stv.topSpeed || stv.maxSpeed || 0) * kmhF : 0),
+          Math.max(0.25, driveNow.throttle));
+      }
       driftFX.update(car, dt); // smoke + skid marks follow the slide
       const hit = getHitObstacle(car, world.obstacles);
       const drink = hit ? { wet: 0, sunk: false } : waterContact(car, world);
@@ -698,6 +716,7 @@ function frameBody(now, dt) {
       topKmh: st ? (st.topSpeed || st.maxSpeed || 0) * kmh : 0,
       dt,
       compact: touch.enabled, // phones: no black pod, small semi-transparent cluster
+      rpmOverride: phase === 'countdown' ? countdownRevs.rpm : undefined, // réving sur place avant le GO
     });
     // Grace countdown: the first car crossed the line; late racers can still cross.
     if (raceEndingUntil > 0) drawGraceOverlay(ctx, w, raceEndingUntil, now);
@@ -798,6 +817,7 @@ function drawRaceOverlays(ctx, w) {
 // enables the theme and is consumed (the title stays up one beat longer); once the
 // music plays — or if it can never play (no audio device) — gestures dismiss as usual.
 function introGesture() {
+  engineAudio.unlock(); // contexte audio créé dans le geste utilisateur (politique d'autoplay)
   if (titleMusic.canUnlock()) { titleMusic.start(); return; }
   dismissIntro();
 }

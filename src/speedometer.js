@@ -223,7 +223,10 @@ export function drawDashboard(ctx, w, h, opts = {}) {
   // Needle inertia: the tach is a spring (idea 9), the speedo eases exponentially.
   // The digital readout follows the eased speed so number and needle stay in sync.
   const dt = Math.max(0, opts.dt || 1 / 60);
-  _rpmVel += (RPM_SPRING_K * (engineRpm(speedKmh, topKmh) - _rpmShown) - RPM_DAMP * _rpmVel) * dt;
+  // rpmOverride : pendant le compte à rebours, main.js pilote le régime à la main
+  // (réving sur place — la voiture est figée, mais le moteur tourne).
+  const targetRpm = Number.isFinite(opts.rpmOverride) ? opts.rpmOverride : engineRpm(speedKmh, topKmh);
+  _rpmVel += (RPM_SPRING_K * (targetRpm - _rpmShown) - RPM_DAMP * _rpmVel) * dt;
   _rpmShown += _rpmVel * dt;
   _speedShown += (speedKmh - _speedShown) * Math.min(1, SPEED_LAG * dt);
   const vibRpm = redlineJitter(_rpmShown, dt);
