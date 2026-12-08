@@ -60,3 +60,11 @@ dégradation gracieuse vers la synthèse seule.
 
 Preuve : suite tests/improvements.mjs complète verte (no-op headless inclus) ;
 smoke navigateur port 8199 sans erreur JS, échantillon chargé et varié en course.
+
+Retonage après écoute utilisateur (« trop aigu, assourdi, ralentir un peu ») — ✅ fait :
+`ENGINE_PITCH = 0.6` rétone sample ET oscillateurs d'un même facteur (≈5 demi-tons
+sous le réel ; c'est LE knob de hauteur, une seule constante) ; plafond du passe-bas
+relevé 6000→11000 Hz avec coefficients plus hauts (l'assourdissement venait du
+filtre trop fermé, pas de la hauteur) ; compresseur explicite doux (-14 dB / ratio
+3.5 / knee 18) au lieu des défauts Web Audio (ratio 12 qui écrasait le dynamisme).
+Suites vertes + smoke navigateur sans erreur JS.

@@ -13,6 +13,10 @@ export const REV_CEIL = 7900;  // rev ceiling while stationary (just under the 8
 // monter en pitch ET tempo avec le compte-tours — le principe de TMRpcm (WAV lu en
 // vitesse variable), transposé en Web Audio.
 export const ENGINE_BASE_RPM = 2000;
+// Rétonage global : tout est joué à rpm×PITCH (sample ET oscillateurs ensemble,
+// sinon les deux couches battent entre elles). 0.6 ≈ 5 demi-tons sous le réel :
+// demande utilisateur « trop aigu ». C'est LE knob de hauteur — une seule valeur.
+export const ENGINE_PITCH = 0.6;
 const ENGINE_WAV = 'assets/engine_loop.wav';
 const RISE_RATE = 5200;        // rpm/s while the throttle is held on the grid
 const FALL_RATE = 3400;        // rpm/s back to idle when released
@@ -61,7 +65,10 @@ export class EngineAudio {
 
       const master = ctx.createGain();
       master.gain.value = 0; // silent until setRpm winds it up
+      // Compression douce : les réglages par défaut (ratio 12) écrasaient le dynamisme
+      // et assourdissaient — seuil haut, ratio bas, genou large.
       const comp = ctx.createDynamicsCompressor(); // safety: no clipping on rev spikes
+      comp.threshold.value = -14; comp.ratio.value = 3.5; comp.knee.value = 18;
       const filter = ctx.createBiquadFilter();
       filter.type = 'lowpass';
       filter.frequency.value = 400;
@@ -69,11 +76,11 @@ export class EngineAudio {
 
       const osc1 = ctx.createOscillator();
       osc1.type = 'sawtooth';
-      osc1.frequency.value = REV_IDLE / 30;
+      osc1.frequency.value = REV_IDLE * ENGINE_PITCH / 30;
       const g1 = ctx.createGain(); g1.gain.value = 0.5;
       const osc2 = ctx.createOscillator();
       osc2.type = 'square';
-      osc2.frequency.value = REV_IDLE / 60; // sub-octave: body under the saw
+      osc2.frequency.value = REV_IDLE * ENGINE_PITCH / 60; // sub-octave: body under the saw
       const g2 = ctx.createGain(); g2.gain.value = 0.35;
 
       osc1.connect(g1).connect(filter);
@@ -120,17 +127,22 @@ export class EngineAudio {
     try {
       const t = this.ctx.currentTime;
       const r = Math.max(200, Math.min(9000, rpm));
-      const f = Math.max(24, r / 30); // firing frequency — the pitch of the engine
+      // Tout est rétoné d'un même facteur : fundamental ET sample suivent rp/30.
+      const rp = r * ENGINE_PITCH;
+      const f = Math.max(16, rp / 30); // firing frequency — the pitch of the engine
       const load = Math.max(0, Math.min(1, load01));
       this.osc1.frequency.setTargetAtTime(f, t, 0.03);
       this.osc2.frequency.setTargetAtTime(f / 2, t, 0.03);
       // Brighter + louder under load; the lowpass opens with revs so top-end screams.
-      this.filter.frequency.setTargetAtTime(Math.min(6000, f * (4 + 6 * load) + 100), t, 0.05);
+      // Plafond relevé (6000→11000) et coefficients plus hauts : l'assourdissement
+      // venait du filtre trop fermé + compresseur serré, pas de la hauteur seule.
+      this.filter.frequency.setTargetAtTime(Math.min(11000, 250 + f * (8 + 14 * load)), t, 0.05);
       const vol = 0.03 + 0.15 * load; // idle is a murmur, full throttle roars
       this.master.gain.setTargetAtTime(vol, t, 0.06);
       if (this.sampleSrc) {
-        // Cœur du principe TMRpcm : la vitesse de lecture du WAV EST le régime.
-        const rate = Math.max(0.15, Math.min(6, r / ENGINE_BASE_RPM));
+        // Cœur du principe TMRpcm : la vitesse de lecture du WAV EST le régime,
+        // rétonée par ENGINE_PITCH comme les oscillateurs.
+        const rate = Math.max(0.12, Math.min(6, rp / ENGINE_BASE_RPM));
         this.sampleSrc.playbackRate.setTargetAtTime(rate, t, 0.03);
       }
     } catch { /* device went away mid-race: stay silent */ }
