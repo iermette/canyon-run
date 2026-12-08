@@ -1,10 +1,12 @@
 // Engine sound: real exhaust recordings (sathyaram/exhaustnotes, CC-BY-4.0) played at variable speed.
 // The TMRpcm principle: playbackRate IS the engine speed — rate = rpm × 1.35 / redline maps
 // the tachometer to pitch+tempo together. Each vehicle gets its own recording via soundFor().
-// Fallback: oscillator synthesis when no recording is available (EVs, missing files).
+// Fallback ONLY: oscillator synthesis when no recording is available (EVs, missing files).
+// When a real voice layer is playing, the synth bus is muted — never both at once.
 // The AudioContext can only be created inside a user gesture (autoplay policy),
 // so main.js calls unlock() from introGesture(); every method is a safe no-op
 // when there is no audio device or we are running under Node (tests).
+import { playbackRate as clipPlaybackRate } from './engineSounds.js';
 
 export const REV_IDLE = 800;   // dial idle — mirrors speedometer's RPM_IDLE
 export const REV_CEIL = 7900;  // rev ceiling while stationary (just under the 8000 pin)
@@ -45,6 +47,7 @@ export class EngineAudio {
     this.voiceClipId = null; // current vehicle's exhaust recording
     this.voiceSrc = null;    // AudioBufferSourceNode for the real recording
     this.voiceGain = null;   // gain node for the voice layer
+    this.synthBus = null;    // gain node gating ALL synthesis (osc + loop sample)
   }
 
   // Must be called synchronously inside a user gesture (first key/click).
@@ -74,6 +77,10 @@ export class EngineAudio {
       filter.type = 'lowpass';
       filter.frequency.value = 400;
       filter.Q.value = 1.2;
+      // Synth bus : tout ce qui est synthèse (osc + sample généré) passe par ici.
+      // Mis à 0 dès qu'une voix réelle joue — jamais les deux couches à la fois.
+      this.synthBus = ctx.createGain();
+      this.synthBus.gain.value = 1;
 
       const osc1 = ctx.createOscillator();
       osc1.type = 'sawtooth';
@@ -86,7 +93,9 @@ export class EngineAudio {
 
       osc1.connect(g1).connect(filter);
       osc2.connect(g2).connect(filter);
-      filter.connect(comp).connect(master).connect(ctx.destination);
+      filter.connect(this.synthBus);
+      this.synthBus.connect(comp); // la synthèse est gated par synthBus
+      comp.connect(master).connect(ctx.destination);
       osc1.start(); osc2.start();
 
       this.master = master; this.filter = filter;
@@ -96,7 +105,7 @@ export class EngineAudio {
       this.sampleGain.connect(filter); // le sample de synthèse passe par le même shaping
       this.voiceGain = ctx.createGain();
       this.voiceGain.gain.value = 1.0;
-      this.voiceGain.connect(comp); // la voix réelle bypass le filtre (déjà équilibrée)
+      this.voiceGain.connect(comp); // la voix réelle bypass le filtre ET le synthBus (déjà équilibrée)
       this.loadSample(ctx);
       this.loadVoice(ctx);
     } catch {
@@ -145,16 +154,30 @@ export class EngineAudio {
         src.connect(this.voiceGain);
         src.start();
         this.voiceSrc = src;
+        // La voix réelle est là : on coupe TOUTE la synthèse (osc + sample généré).
+        if (this.synthBus) {
+          try { this.synthBus.gain.setTargetAtTime(0, ctx.currentTime, 0.05); } catch {}
+        }
       })
-      .catch(() => { /* missing recording → synthesis fallback is enough */ });
+      .catch(() => { /* missing recording → synthesis fallback stays audible */ });
   }
 
-  // Set the current vehicle's exhaust recording.
+  // Set the current vehicle's exhaust recording (null = EV/silent → synth fallback).
   setVoice(clipId) {
     if (this.dead || clipId === this.voiceClipId) return;
     this.voiceClipId = clipId;
-    if (this.ctx && !this.dead) {
+    if (!this.ctx || this.dead) return;
+    if (clipId) {
       this.loadVoice(this.ctx);
+    } else {
+      // EV / pas d'enregistrement : on arrête la voix et on rend la synthèse.
+      if (this.voiceSrc) {
+        try { this.voiceSrc.stop(); } catch {}
+        this.voiceSrc = null;
+      }
+      if (this.synthBus) {
+        try { this.synthBus.gain.setTargetAtTime(1, this.ctx.currentTime, 0.05); } catch {}
+      }
     }
   }
 
@@ -168,10 +191,8 @@ export class EngineAudio {
       
       // Real recording layer: playbackRate IS the engine speed.
       if (this.voiceSrc && this.voiceClipId) {
-        import('./engineSounds.js').then(m => {
-          const rate = m.playbackRate(r, this.voiceClipId);
-          this.voiceSrc.playbackRate.setTargetAtTime(rate, t, 0.03);
-        }).catch(() => {});
+        const rate = clipPlaybackRate(r, this.voiceClipId);
+        this.voiceSrc.playbackRate.setTargetAtTime(rate, t, 0.03);
       }
       
       // Synthesis fallback layer: oscillators + lowpass.
