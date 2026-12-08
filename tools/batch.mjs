@@ -54,7 +54,7 @@ const FEAT = {
   "ferrari-288-gto": "a compact mid-engine 2-seater, small single-element rear wing, short overhangs, pop-up headlights",
   "ferrari-testarossa": "a wide wedge with prominent side strakes and a flat rear wing, scissor-door proportions",
   "ferrari-f40": "a mid-engine supercar with a tall rear wing, sharp wedge, large rear intakes",
-  "porsche-959": "an 80s supercar with a smooth rounded body, wide rear, distinctive curved rear glass",
+  "porsche-959": "a boxy slab-sided 80s supercoupe with nearly parallel body sides, a full-width integrated rear spoiler blade across the tail, wide flared rear fenders, a low flat nose with slim horizontal headlight covers, and an upright boxy greenhouse with a rear side-window kink",
   "lamborghini-countach": "a flat low wedge with a long flat deck, scissor-door proportions, a small rear wing",
   "lamborghini-jalpa": "a compact wedge with a flat deck and a rear engine cover",
   "porsche-911-964": "the classic 911 silhouette: rounded front, sloping fastback roof, wide rear, rear engine",

@@ -298,7 +298,15 @@ function buildVehicle(c, i) {
     roof: c.roof,
     stripe: c.stripe,
     grip: c.handle,                                             // raw grip 1..10 (garage display)
-    stats: { maxSpeed, accel, brake, turnRate, grip, topSpeed, nosCap, reverseMax },
+    // kmhPerUnit: display-only conversion, physics units/s → honest km/h. The
+    // speed ladder above lives in physics units; the gauges/HUD show the stock
+    // top at the car's catalog top (c.top) and NOS at ~1.48× that, so the
+    // km/h readout agrees with the blurb instead of showing 355–672 "km/h".
+    // Physics (car.js) keeps the internal units untouched.
+    stats: {
+      maxSpeed, accel, brake, turnRate, grip, topSpeed, nosCap, reverseMax,
+      kmhPerUnit: topSpeed > 0 && c.top > 0 ? c.top / topSpeed : 1,
+    },
     colliders,
     wheelPts,
     draw: (ctx, state = {}, now = 0) => {

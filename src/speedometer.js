@@ -4,11 +4,10 @@
 //
 // Graduations follow real instrument clusters:
 //   · tachometer 0–8 (×1000 rpm), minor ticks every 500, red zone from ~6.8k;
-//   · speedometer scaled per car — dial max = the car's NOS cap rounded up to
-//     100 km/h, major ticks every 100 (or 200 on big dials), minor ticks in
-//     between. Real clusters do this: each model gets its own range, and the
-//     steps are round numbers (the old fixed 0–900 / 6-way split gave labels
-//     like 150/450/750 — not how a real gauge reads).
+//   · speedometer scaled per car — dial max = the car's top speed + 20 km/h of
+//     headroom, major ticks every 100 (or 200 on big dials), minor ticks in
+//     between. Real clusters do this: each model gets its own range ending
+//     just past its top speed, and the steps are round numbers.
 //
 // Engine rpm is a simple 6-speed gearbox model (engineRpm): the needle sweeps
 // low→high through each gear's band of road speed, idles at 800 when stopped,
@@ -194,10 +193,11 @@ export function dashPodH(w, h) {
 export function drawDashboard(ctx, w, h, opts = {}) {
   const speedKmh = Math.max(0, opts.speedKmh || 0);
   const topKmh = opts.topKmh > 0 ? opts.topKmh : 0;
-  // Dial range follows the car: its NOS cap rounded up to 100 km/h (fallback:
-  // a fixed 900 when no vehicle stats are available).
-  const capRef = Math.max(opts.nosCap || 0, topKmh * 1.48, 300);
-  const maxKmh = Math.ceil(capRef / 100) * 100;
+  // Dial range follows the car: stock top + 20 km/h of headroom, so a
+  // full-throttle needle sits near the end of the dial like a real cluster
+  // (fixed 400 when no vehicle stats are available). NOS/turbo overshoot pins
+  // the needle at max, the same limiter feel the tach already has past top.
+  const maxKmh = topKmh > 0 ? topKmh + 20 : 400;
 
   // Needle inertia: ease the shown values toward their targets (exponential,
   // frame-rate independent via dt). The digital readout follows the eased speed

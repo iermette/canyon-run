@@ -5,8 +5,13 @@ import { KNOCK_TAU } from './bump.js';
 import { NOS, NOS_ACCEL_MULT, NOS_STEER_MULT } from './nos.js';
 
 
-const DRAG = 1.4;           // proportional drag, per second
-const ROLL_FRICTION = 70;   // rolling resistance with no input, units/s^2
+const DRAG = 1.4;           // proportional drag under power/brake, per second
+// Lift-off inertia: releasing the throttle must NOT engine-brake the car. A
+// light coast drag (~DRAG/4) + light rolling resistance let momentum carry the
+// car on, so shedding speed is the brake's job. Full DRAG stays under power to
+// keep the tuned accel/drag equilibrium at the ceiling (speed ladder, #335).
+const COAST_DRAG = 0.35;
+const ROLL_FRICTION = 30;   // rolling resistance while coasting, units/s^2
 const GRIP_SPEED = 140;     // steering starts biting at this speed (low-speed ramp)
 // ---- slip-angle drift (point 5) ----
 // The car keeps steering its FRONT — the heading is always controllable, there
@@ -123,7 +128,11 @@ export class Car {
     else if (drive.throttle < 0) this.speed -= s.brake * friction * dt;
     else this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), ROLL_FRICTION * dt);
 
-    this.speed -= this.speed * DRAG * dt; // drag always opposes motion
+    // Drag always opposes motion — but only at full strength under power or
+    // braking. On lift-off it eases to COAST_DRAG so the car coasts on inertia
+    // instead of being engine-braked; the brake is what sheds speed.
+    const coasting = !(drive.throttle > 0) && !(drive.throttle < 0);
+    this.speed -= this.speed * (coasting ? COAST_DRAG : DRAG) * dt;
 
     // ---- ceiling: NOS > turbo > stock (hard clamp — never overshoots) ----
     // The stock top is the car's ceiling (rebalanced to the old NOS level), so

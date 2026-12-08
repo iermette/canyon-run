@@ -17,6 +17,7 @@ import { loadTextures } from './textures.js';
 import { drawDashboard, resetNeedles } from './speedometer.js';
 import { makeConfig } from './circuitgen.js';
 import { RecordsStore, circuitKey, fmtTime } from './records.js';
+import { TitleMusic } from './titlemusic.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -264,6 +265,13 @@ const gameState = new GameState(car);
 const introImg = new Image();
 introImg.src = 'assets/intro.png';
 
+// Opening theme (assets/Checkpoint Alpha.mp3, deposited track): loops under the
+// title screen. Autoplay may be refused by the browser policy — then the first key/click
+// enables it (see introGesture); the gesture that unlocks sound is consumed so the theme
+// is actually heard before entering the garage.
+const titleMusic = new TitleMusic('assets/Checkpoint Alpha.mp3');
+titleMusic.start(); // best-effort: resolves false when blocked, no side effect
+
 // Finish-line assets (ComfyUI-generated, tools/gen_finish.mjs): checkered flag +
 // trophy cup shown on the MP scoreboard podium. Missing files degrade gracefully.
 const finishFlagImg = new Image();
@@ -286,7 +294,7 @@ tryConnect();
 canvas.addEventListener('click', (e) => {
   tryLandscapeFullscreen();
   if (touch.consumeDrag()) return; // a list drag-scroll just ended — not a tap
-  if (phase === 'intro') { dismissIntro(); return; }
+  if (phase === 'intro') { introGesture(); return; }
   if (phase === 'scoring') { net.send({ t: 'next' }); return; } // "Suivant": back to the menu
   if (phase === 'circuit') { dispatchCircuitAction(circuitMenu.handleClick(e.clientX, e.clientY)); return; }
   if (phase === 'racing') {
@@ -437,7 +445,7 @@ function frame(now) {
 function frameBody(now, dt) {
   // ---- update ----
   if (phase === 'intro') {
-    if (input.pressed.size > 0) dismissIntro(); // any key skips the intro
+    if (input.pressed.size > 0) introGesture(); // any key skips the intro
   } else if (phase === 'garage') {
     // The name screen borrows the phone's soft keyboard via a hidden input; once
     // the name is confirmed, drop focus so it stops covering the picker.
@@ -606,10 +614,10 @@ function frameBody(now, dt) {
     // Dashboard (point 4): bottom instrument pod — tachometer + speedometer
     // with realistic graduations scaled to the selected car.
     const st = car.vehicle && car.vehicle.stats;
+    const kmh = st && st.kmhPerUnit ? st.kmhPerUnit : 1; // physics units/s → honest km/h
     drawDashboard(ctx, w, h, {
-      speedKmh: car.speed,
-      topKmh: st ? (st.topSpeed || st.maxSpeed || 0) : 0,
-      nosCap: st ? (st.nosCap || 0) : 0,
+      speedKmh: car.speed * kmh,
+      topKmh: st ? (st.topSpeed || st.maxSpeed || 0) * kmh : 0,
       dt,
       compact: touch.enabled, // phones: no black pod, small semi-transparent cluster
     });
@@ -626,8 +634,17 @@ function frameBody(now, dt) {
 
 // ---- intro screen -----------------------------------------------------------------
 
+// First interaction with the title screen: when autoplay was blocked, this gesture
+// enables the theme and is consumed (the title stays up one beat longer); once the
+// music plays — or if it can never play (no audio device) — gestures dismiss as usual.
+function introGesture() {
+  if (titleMusic.canUnlock()) { titleMusic.start(); return; }
+  dismissIntro();
+}
+
 function dismissIntro() {
   phase = 'garage';
+  titleMusic.stop(900); // fade the opening theme out as we enter the garage
   // Still inside the user gesture: focus the soft-keyboard sink right away so
   // phones get the on-screen keyboard for the name screen without a second tap.
   // iOS only raises the keyboard from a focus() called synchronously in a tap

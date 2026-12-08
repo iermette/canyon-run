@@ -2,7 +2,7 @@ import { VEHICLES, STAT_BARS } from './vehicles.js';
 import { roundRectPath } from './utils.js';
 import { FAMILIES, FAMILY_NAMES, FAMILY_COLORS, pickFamilyIndex, Roulette } from './families.js';
 import { drawSpeedometer } from './speedometer.js';
-import { carSprite } from './carSprites.js';
+import { carSprite, loadCarSprite } from './carSprites.js';
 
 const BAR_KEYS = ['speed', 'accel', 'grip'];
 const BAR_LABELS = ['SPD', 'ACC', 'GRIP'];
@@ -428,12 +428,14 @@ export class Garage {
     const v = this.selected;
     const R = Math.min(54, Math.max(40, h * 0.1));
     const cx = w - R - 22, cy = R + 22;
-    // Scale matches the racing dashboard: dial max = the selected car's NOS cap
-    // rounded up to 100 km/h; the needle sits at its stock top speed, so the
-    // picker previews how fast it is on that car's own graduations.
+    // Scale matches the racing dashboard: dial max = stock top + 20 km/h;
+    // the needle sits at its stock top speed, so the picker previews how fast
+    // it is on that car's own graduations (needle near the dial end).
     const s = v && v.stats;
-    const topKmh = s ? (s.topSpeed || s.maxSpeed || 0) : 0;
-    const maxKmh = Math.max(300, Math.ceil(((s && s.nosCap) || topKmh * 1.48) / 100) * 100);
+    const kmh = s && s.kmhPerUnit ? s.kmhPerUnit : 1; // physics units/s → honest km/h
+    const topU = s ? (s.topSpeed || s.maxSpeed || 0) : 0;
+    const topKmh = topU * kmh;
+    const maxKmh = topKmh > 0 ? topKmh + 20 : 400; // stock top + 20 headroom
     drawSpeedometer(ctx, cx, cy, R, topKmh, { maxKmh, label: 'km/h' });
   }
 
@@ -700,8 +702,11 @@ export class Garage {
       const w = spr.width * scale;
       const h = spr.height * scale;
       g.drawImage(spr, (64 - w) / 2, (36 - h) / 2, w, h);
+      this.thumbCache.set(v.id, c); // cache only once the real sprite is in
     } else {
-      // Fallback to painter if sprite not loaded yet
+      // Sprite not loaded yet: kick off the load and paint the parametric
+      // fallback WITHOUT caching it — next frames swap to the real sprite.
+      loadCarSprite(v.id);
       const pw = 64, ph = 36;
       c = document.createElement('canvas');
       c.width = pw; c.height = ph;
@@ -710,7 +715,6 @@ export class Garage {
       g.scale(0.51, 0.51);
       v.draw(g);
     }
-    this.thumbCache.set(v.id, c);
     return c;
   }
 
