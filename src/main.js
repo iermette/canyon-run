@@ -4,7 +4,7 @@ import { DriftFX } from './driftfx.js';
 import { Camera } from './camera.js';
 import { Input } from './input.js';
 import { TouchControls } from './touch.js';
-import { getHitObstacle, isOffTrack, waterContact } from './collision.js';
+import { getHitObstacle, isOffTrack, waterContact, nearMissHits } from './collision.js';
 import { GameState, State } from './gameState.js';
 import { chaseTarget } from './turbo.js';
 import { contactBump, PUSHER_SLOWDOWN, vehicleById } from './bump.js';
@@ -18,6 +18,13 @@ import { drawDashboard, resetNeedles } from './speedometer.js';
 import { makeConfig } from './circuitgen.js';
 import { RecordsStore, circuitKey, fmtTime } from './records.js';
 import { TitleMusic } from './titlemusic.js';
+// ---- improvement backlog (update_amelioration.md) ---------------------------------
+import { DriftScore, NEAR_MISS_POINTS } from './driftscore.js';    // idées 1+2 : score style + near-miss
+import { eventForSeed } from './events.js';                         // idée 4 : modificateur de manche par seed
+import { draftTarget, DRAFT_DRAG_MULT } from './draft.js';            // idée 3 : slipstream (MP)
+import { GhostRecorder, ghostPoseAt, GhostStore } from './ghost.js';  // idée 5 : fantôme du record perso
+import { SpeedFX } from './speedfx.js';                               // idée 8 : particules de vitesse
+import { fadeAlpha } from './utils.js';                                // idée 10 : fondu de transition
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -164,6 +171,8 @@ net.on('countdown', (m) => {
   const me = m.players.find((pl) => pl.id === myId);
   car.setVehicle(vehicleById(me ? me.vehicleId : garage.selected.id));
   car.resetNOS(); // fresh NOS packs each race (point 2)
+  if (pendingNosBonus > 0) { car.nos.addCharges(pendingNosBonus); pendingNosBonus = 0; } // idée 1 : bonus de la manche précédente
+  driftScore.reset(); ghostRec.reset(); speedFX.reset(); nearMissSeen.clear(); popups.length = 0; draftActive = false; prevTurboOn = false;
   phase = 'countdown';
   gameState.beginCountdown(m.duration / 1000, true); // synced: the server's 'go' ends it
   camera.snapTo(car.x, car.y);
@@ -286,6 +295,23 @@ let turboState = null; // null | 'ready' | 'on' (HUD hint, see turbo.js)
 let raceEndingUntil = 0; // first finish -> 15s grace for the late racers to cross
 let endingAt = 0;        // the synchronized 3-2-1 deadline (the server's 'ending')
 let scoreData = null;    // { round, family, results, totals } from the 'scoreboard'
+// ---- improvement backlog wiring (update_amelioration.md) ---------------------------
+const driftScore = new DriftScore();     // idée 1 : score style + chaîne de combo
+let pendingNosBonus = 0;                 // idée 1 : charges NOS gagnées pour la manche suivante
+const ghostRec = new GhostRecorder();    // idée 5 : enregistre la trajectoire du record perso
+const ghostStore = new GhostStore(typeof localStorage !== 'undefined' ? localStorage : null);
+const speedFX = new SpeedFX();            // idée 8 : streaks radiaux + poussière hors-piste
+let currentEvent = { id: 'none', name: '', desc: '', mods: {} }; // idée 4 : dérivé du seed
+let goFlashUntil = 0;                     // idée 7 : flash ambré au GO (horloge rAF)
+let prevTurboOn = false;                   // idée 7 : déclenche le shake à l'activation turbo
+let draftActive = false;                   // idée 3 : aspiration active cette frame
+const nearMissSeen = new Map();             // idée 2 : index d'obstacle -> dernier bonus (ms)
+const popups = [];                          // idée 2 : textes "+150 FRÔLÉ" flottants (espace monde)
+let lastPhase = phase;                      // idées 7+10 : détection de changement de phase
+let phaseChangedAt = -1e9;                  // idée 10 : début du fondu
+const NEAR_MISS_COOLDOWN_MS = 1500;         // un bonus par obstacle et par fenêtre
+const GO_FLASH_MS = 420;                    // idée 7 : durée du flash au GO
+const FADE_MS = 260;                        // idée 10 : fondu de transition de phase
 tryConnect();
 
 // Mouse / touch picking: the canvas is fullscreen, so client coords are already
@@ -366,6 +392,11 @@ function startRace() {
   soloRecordLogged = false;
   car.setVehicle(garage.selected);
   car.resetNOS(); // fresh NOS packs each race (point 2)
+  if (pendingNosBonus > 0) { car.nos.addCharges(pendingNosBonus); pendingNosBonus = 0; } // idée 1 : bonus style
+  driftScore.reset();   // idée 1 : nouveau score de manche
+  ghostRec.reset();     // idée 5 : on enregistre la prochaine tentative de record
+  speedFX.reset();      // idée 8
+  nearMissSeen.clear(); popups.length = 0; draftActive = false; prevTurboOn = false; // idées 2+3+7
   driftFX.reset();
   resetNeedles(); // gauge needles start from idle/0, not the last race's values
   phase = 'countdown';
@@ -387,6 +418,7 @@ function switchWorld(next) {
   car.world = next;
   car.reset();
   driftFX.reset(); // marks live in the old track's coordinates
+  driftScore.reset(); ghostRec.reset(); speedFX.reset(); nearMissSeen.clear(); popups.length = 0; draftActive = false; prevTurboOn = false;
   camera.snapTo(car.x, car.y);
   gameState.reset();
 }
@@ -443,6 +475,15 @@ function frame(now) {
 }
 
 function frameBody(now, dt) {
+  // Idée 4 : modificateur de manche dérivé du seed — même seed = même événement
+  // sur tous les écrans, sans changement de protocole.
+  currentEvent = eventForSeed(world.seed);
+  // Idées 7+10 : détection de changement de phase → flash/shake au GO + fondu.
+  if (phase !== lastPhase) {
+    if (phase === 'racing') { goFlashUntil = now + GO_FLASH_MS; camera.shake(16); }
+    lastPhase = phase;
+    phaseChangedAt = now;
+  }
   // ---- update ----
   if (phase === 'intro') {
     if (input.pressed.size > 0) introGesture(); // any key skips the intro
@@ -468,6 +509,7 @@ function frameBody(now, dt) {
   } else if (phase === 'racing') {
     waterWarn = false;
     turboState = null;
+    draftActive = false; // idée 3 : recalculé plus bas si un rival est dans la fenêtre
     // Signals + headlight (point 3): X left, C flash, V right. Held keys are
     // set every frame; the headlight flash is a single press.
     car.turnLeft = input.isDown('KeyX');
@@ -475,19 +517,24 @@ function frameBody(now, dt) {
     if (input.wasPressed('KeyC')) car.flashHeadlights();
     // NOS (point 2): F fires one of two packs; steering near-locked while it
     // fires, so it's only safe on a straight. Player's call, no refusal.
-    if (gameState.state === State.PLAYING && input.wasPressed('KeyF')) car.nos.activate();
+    if (gameState.state === State.PLAYING && input.wasPressed('KeyF') && car.nos.activate()) camera.shake(12); // idée 7 : l'injection NOS secoue le monde
     if (gameState.state === State.PLAYING) {
       // Turbo: hold Space while a car is ahead on the track; it cuts off
       // when our nose comes level with theirs (chaseTarget goes null).
       const chase = chaseTarget(world, car, remotes, now);
       const turbo = chase !== null && input.isDown('Space');
       turboState = chase === null ? null : (turbo ? 'on' : 'ready');
+      if (turbo && !prevTurboOn) camera.shake(7); // idée 7 : l'activation turbo secoue le monde
+      prevTurboOn = turbo;
       // Surface for friction (car.update Option B): in-water beats the road
       // classification, off-track grass is the only other non-road surface.
       const surfInfo = world.trackInfoAt(car.x, car.y);
       const preDrink = waterContact(car, world);
       const surface = preDrink.wet > 0 ? 'water' : (isOffTrack(surfInfo) ? 'grass' : 'track');
-      car.update(dt, { ...input.readDrive(), turbo }, surface);
+      // Idée 3 (MP) : slipstream — se coller au train d'un rival réduit la traînée.
+      draftActive = mode === 'mp' && net.connected && draftTarget(world, car, remotes, now) !== null;
+      const raceMods = currentEvent.mods || {};
+      car.update(dt, { ...input.readDrive(), turbo, mods: draftActive ? { ...raceMods, dragMult: DRAFT_DRAG_MULT } : raceMods }, surface);
       driftFX.update(car, dt); // smoke + skid marks follow the slide
       const hit = getHitObstacle(car, world.obstacles);
       const drink = hit ? { wet: 0, sunk: false } : waterContact(car, world);
@@ -502,6 +549,24 @@ function frameBody(now, dt) {
         const info = world.trackInfoAt(car.x, car.y);
         if (isOffTrack(info)) car.applyOffRoad(dt); // grass/water slows the car down
       }
+
+      // Idée 1 : score style — des points s'accumulent tant que la queue glisse.
+      driftScore.update(car, dt);
+      // Idée 2 : near-miss — frôler un obstacle sans le toucher → bonus + popup.
+      if (Math.abs(car.speed) > 80) {
+        for (const idx of nearMissHits(car, world.obstacles)) {
+          if (now - (nearMissSeen.get(idx) || -1e9) >= NEAR_MISS_COOLDOWN_MS) {
+            nearMissSeen.set(idx, now);
+            driftScore.addNearMiss();
+            popups.push({ x: car.x, y: car.y - 30, text: `+${NEAR_MISS_POINTS} FRÔLÉ`, until: now + 900 });
+          }
+        }
+      }
+      // Idée 5 : enregistre la trajectoire du record personnel pendant la course.
+      ghostRec.sample(dt, car);
+      // Idée 8 : particules de vitesse (streaks radiaux + poussière hors-piste).
+      const topU = (car.vehicle.stats && car.vehicle.stats.topSpeed) || 1;
+      speedFX.update(Math.abs(car.speed) / topU, surface !== 'track', dt, car.rearWheels());
 
       // Rear-end shove: my nose in contact with another racer's tail pushes
       // them along the collision vector — the server relays it, they apply
@@ -544,6 +609,13 @@ function frameBody(now, dt) {
       soloRecordLogged = true;
       const rec = soloRecords.record(circuitKey(soloConfig), garage.name || 'Pilot', gameState.time);
       soloNewRecord = rec.isNew;
+      // Idée 1 : le score style se convertit en charges NOS pour la manche suivante.
+      pendingNosBonus = driftScore.nosBonus();
+      // Idée 5 : nouveau record perso → on garde la trajectoire du fantôme (solo).
+      if (rec.isNew) {
+        const samples = ghostRec.finish();
+        if (samples.length > 1) ghostStore.saveBest(circuitKey(soloConfig), { time: gameState.time, vehicleId: garage.selected.id, samples });
+      }
     }
 
     // R/Space after finishing -> back to the garage. In mp the server already
@@ -591,10 +663,13 @@ function frameBody(now, dt) {
   camera.apply(ctx, w, h); // world space: car stays (near) centered
   world.draw(ctx, w, h);
   driftFX.drawMarks(ctx); // rubber lines UNDER the cars
+  speedFX.drawDust(ctx);  // idée 8 : bouffées de poussière hors-piste (espace monde)
+  if (mode !== 'mp' && gameState.state === State.PLAYING) drawGhostCar(ctx); // idée 5 : replay du record perso
   if (phase !== 'garage' && phase !== 'circuit') remotes.draw(ctx, now);
   car.draw(ctx);
   driftFX.drawSmoke(ctx); // smoke OVER the car, for depth
   gameState.drawImpactFx(ctx, now); // crash ring, or the plouf! over the sinking car
+  drawPopups(ctx, now);   // idée 2 : "+150 FRÔLÉ" flottant (espace monde)
   camera.restore(ctx);     // back to screen space
 
   if (phase === 'garage') {
@@ -606,6 +681,9 @@ function frameBody(now, dt) {
   } else if (phase === 'scoring') {
     drawScoreboard(ctx, w, h, scoreData, myId);
   } else {
+    speedFX.drawStreaks(ctx, w, h); // idée 8 : streaks radiaux à grande vitesse (espace écran)
+    if (goFlashUntil > now) drawGoFlash(ctx, w, h, goFlashUntil, now); // idée 7 : flash ambré au GO
+    drawRaceOverlays(ctx, w);        // idées 1+2+3+4 : bannière d'événement / score style / aspiration
     const info = world.trackInfoAt(car.x, car.y);
     let trackLabel = world.seed === 0 ? 'CLASSIC' : '#' + world.seed;
     if (wasMp && !net.connected) trackLabel += ' · CONN LOST'; // was mp, dropped mid-race
@@ -629,6 +707,88 @@ function frameBody(now, dt) {
       drawSoloRecords(ctx, w, h, soloRecords.get(circuitKey(soloConfig)), soloNewRecord);
     }
     touch.draw(ctx, w, h); // on-screen driving buttons: topmost layer of the race screen
+  }
+
+  // Idée 10 : transition de phase animée — fondu noir rapide (~250 ms).
+  const fade = fadeAlpha(now - phaseChangedAt, FADE_MS);
+  if (fade > 0.004) {
+    ctx.save();
+    ctx.fillStyle = `rgba(6,8,12,${fade.toFixed(3)})`;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+}
+
+// ---- improvement backlog overlays (update_amelioration.md) ----------------------------
+
+// Idée 5 : replay semi-transparent de la trajectoire du record personnel (solo).
+function drawGhostCar(ctx) {
+  const g = ghostStore.get(circuitKey(soloConfig));
+  if (!g || !g.samples || !g.samples.length) return;
+  const pose = ghostPoseAt(g.samples, gameState.time);
+  if (!pose) return;
+  const v = vehicleById(g.vehicleId) || car.vehicle;
+  ctx.save();
+  ctx.globalAlpha = 0.35;
+  ctx.translate(pose.x, pose.y);
+  ctx.rotate(pose.a);
+  v.draw(ctx, {}, performance.now());
+  ctx.restore();
+}
+
+// Idée 2 : texte de bonus flottant ("+150 FRÔLÉ"), espace monde — monte en s'effaçant.
+function drawPopups(ctx, now) {
+  if (!popups.length) return;
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = popups.length - 1; i >= 0; i--) {
+    const p = popups[i];
+    if (now >= p.until) { popups.splice(i, 1); continue; }
+    const t = 1 - (p.until - now) / 900; // 0 → 1 sur la durée de vie
+    ctx.font = 'bold 20px "Courier New", monospace';
+    ctx.fillStyle = `rgba(255,210,62,${(1 - t).toFixed(3)})`;
+    ctx.fillText(p.text, p.x, p.y - 50 * t); // monte en s'effaçant
+  }
+  ctx.restore();
+}
+
+// Idée 7 : flash ambré au GO — s'estompe sur GO_FLASH_MS.
+function drawGoFlash(ctx, w, h, until, now) {
+  const t = Math.max(0, (until - now) / GO_FLASH_MS); // 1 → 0
+  ctx.save();
+  ctx.fillStyle = `rgba(245,166,35,${(0.38 * t).toFixed(3)})`;
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+}
+
+// Idées 1+2+3+4 : bannière du modificateur de manche + score style/combo (centre
+// haut) + hint d'aspiration. Le HUD existant reste ancré à gauche : pas de chevauchement.
+function drawRaceOverlays(ctx, w) {
+  if (currentEvent.id !== 'none') {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.font = 'bold 15px "Courier New", monospace';
+    ctx.fillStyle = '#f5a623';
+    ctx.fillText(`MANCHE : ${currentEvent.name} — ${currentEvent.desc}`, w / 2, 8);
+    ctx.restore();
+  }
+  if (driftScore.score > 0 || driftScore.combo > 1 || draftActive) {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    const pulse = driftScore.sliding ? 1 + 0.06 * Math.sin(performance.now() / 80) : 1;
+    ctx.font = `bold ${Math.round(22 * pulse)}px "Courier New", monospace`;
+    ctx.fillStyle = '#f5a623';
+    const comboTxt = driftScore.combo > 1 ? `  ×${driftScore.combo}` : '';
+    ctx.fillText(`STYLE ${Math.floor(driftScore.score)}${comboTxt}`, w / 2, currentEvent.id !== 'none' ? 30 : 8);
+    if (draftActive) {
+      ctx.font = 'bold 14px "Courier New", monospace';
+      ctx.fillStyle = '#5fd8ff';
+      ctx.fillText('ASPIRANCE', w / 2, currentEvent.id !== 'none' ? 56 : 34);
+    }
+    ctx.restore();
   }
 }
 

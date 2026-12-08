@@ -39,6 +39,15 @@ export function circleVsBox(cx, cy, hx, hy, angle, px, py, pr) {
   return dist(qx, qy, lx, ly) <= pr;
 }
 
+// Idea 10: animated phase transition — a quick fade-to-black. `elapsed` is the
+// time since the phase changed (ms); returns 0..1 alpha that starts at 1 and
+// eases out over `durMs`. Pure so tests can pin the curve.
+export function fadeAlpha(elapsed, durMs) {
+  if (!(durMs > 0)) return 0;
+  const t = Math.max(0, Math.min(1, elapsed / durMs));
+  return 1 - t; // linear out — short enough that easing is invisible
+}
+
 export function roundRectPath(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);

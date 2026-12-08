@@ -1,0 +1,250 @@
+// Tests des améliorations (update_amelioration.md, idées 1→10). Tout est pur /
+// headless : pas de navigateur, pas de canvas réel (mock Proxy pour l'aiguille).
+import { createWorld, pointAt } from '../src/world.js';
+import { Car } from '../src/car.js';
+import { VEHICLES } from '../src/vehicles.js';
+import { Remotes } from '../src/remotes.js';
+import { nearMissHits } from '../src/collision.js';
+import { Camera, ZOOM_SPEED_OUT } from '../src/camera.js';
+import { SpeedFX } from '../src/speedfx.js';
+import { draftTarget, DRAFT_MIN_GAP, DRAFT_MAX_GAP, DRAFT_RANGE, DRAFT_DRAG_MULT } from '../src/draft.js';
+import { eventForSeed, EVENTS } from '../src/events.js';
+import { DriftScore, NEAR_MISS_POINTS, NOS_PER_SCORE, MAX_NOS_BONUS, COMBO_STEP, CHAIN_GRACE } from '../src/driftscore.js';
+import { GhostRecorder, ghostPoseAt, GhostStore, SAMPLE_HZ } from '../src/ghost.js';
+import { drawDashboard, resetNeedles, debugNeedles, engineRpm } from '../src/speedometer.js';
+import { fadeAlpha } from '../src/utils.js';
+
+let fails = 0;
+function ok(cond, msg) {
+  console.log(`${cond ? '  ok  ' : ' FAIL '}${msg}`);
+  if (!cond) fails++;
+  return !!cond;
+}
+
+const world = createWorld(0); // classique : seed 0 → événement neutre
+const sports = VEHICLES.find((v) => v.id === 'mclaren-f1');
+
+// ---------------------------------------------------------------------------
+console.log('\n-- idée 1 : score style + combo + bonus NOS --');
+{
+  const ds = new DriftScore();
+  const drifting = { slip: 0.3, speed: 300 };
+  for (let i = 0; i < Math.round(COMBO_STEP * 2.5 * 60); i++) ds.update(drifting, 1 / 60);
+  ok(ds.score > 0, `le drift accumule des points (${ds.score.toFixed(0)})`);
+  ok(ds.combo >= 3, `la chaîne continue fait monter le combo (×${ds.combo})`);
+  const scoreAfterDrift = ds.score;
+  const stopped = { slip: 0, speed: 300 };
+  for (let i = 0; i < Math.round((CHAIN_GRACE + 0.5) * 60); i++) ds.update(stopped, 1 / 60);
+  ok(ds.combo === 1, 'chaîne interrompue → combo retombe à ×1');
+  ok(ds.score >= scoreAfterDrift, 'les points acquis ne se perdent pas');
+  const before = ds.score;
+  ds.addNearMiss();
+  ok(Math.abs(ds.score - before - NEAR_MISS_POINTS) < 1e-9, `near-miss donne +${NEAR_MISS_POINTS} flat`);
+  ok(ds.nearMisses === 1, 'compteur de near-miss');
+  ds.score = 3 * NOS_PER_SCORE;
+  ok(ds.nosBonus() === Math.min(MAX_NOS_BONUS, 3), `nosBonus plafonné à ${MAX_NOS_BONUS} (score=${ds.score})`);
+  ds.score = NOS_PER_SCORE - 1;
+  ok(ds.nosBonus() === 0, 'pas de charge sous le seuil');
+  ds.reset();
+  ok(ds.score === 0 && ds.combo === 1 && ds.nearMisses === 0, 'reset remise à zéro');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n-- idée 2 : near-miss (collision.js) --');
+{
+  const fakeCar = { colliders: () => [{ x: 0, y: 0, r: 20 }] };
+  const circle = (x, y, r = 15) => ({ shape: 'circle', x, y, r });
+  // frôlé : écart entre 0 et NEAR_MISS_PAD au-delà du contact
+  ok(nearMissHits(fakeCar, [circle(65, 0)]).length === 1, 'cercle frôlé (gap < pad) → détecté');
+  ok(nearMissHits(fakeCar, [circle(200, 0)]).length === 0, 'cercle loin → rien');
+  ok(nearMissHits(fakeCar, [circle(30, 0)]).length === 0, 'cercle en contact (collision) → pas un near-miss');
+  // boîte orientée : même géométrie que le cercle équivalent
+  const box = (cx, cy, hx, hy, angle = 0) => ({ shape: 'box', cx, cy, hx, hy, angle });
+  ok(nearMissHits(fakeCar, [box(80, 0, 30, 10)]).length === 1, 'boîte frôlée → détectée');
+  ok(nearMissHits(fakeCar, [box(120, 0, 30, 10)]).length === 0, 'boîte loin → rien');
+  // invariance par rotation : cercle placé sur l'axe local de la boîte tournée.
+  // Local (-80,0) → écart au bord = 80−hx = 50, identique au cas axial ci-dessus.
+  const th = Math.PI / 4;
+  const cx = 80 - 80 * Math.cos(th), cy = -80 * Math.sin(th);
+  const rotated = nearMissHits({ colliders: () => [{ x: cx, y: cy, r: 20 }] }, [box(80, 0, 30, 10, th)]);
+  ok(rotated.length === 1, `boîte à π/4 avec cercle sur son axe local → frôlé (écart invariant par rotation)`);
+  // plusieurs obstacles : seuls les frôlés remontent, par index
+  const hits = nearMissHits(fakeCar, [circle(200, 0), circle(65, 0), circle(300, 300)]);
+  ok(hits.length === 1 && hits[0] === 1, "seul l'obstacle frôlé est listé (index correct)");
+  ok(nearMissHits(fakeCar, []).length === 0 && nearMissHits(fakeCar, null).length === 0, 'liste vide/null → rien');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n-- idée 3 : slipstream / draft --');
+{
+  const car = new Car(world, sports);
+  const startS = world.trackInfoAt(car.x, car.y).s;
+  function aheadRemote(ahead, veh = 'mclaren-f1', perp = 0) {
+    const remotes = new Remotes();
+    remotes.setMeta('A', { name: 'A', color: '#fff', vehicleId: veh });
+    const p = pointAt(world.cl, startS + ahead);
+    let x = p.x, y = p.y;
+    if (perp) { x += -Math.sin(p.angle) * perp; y += Math.cos(p.angle) * perp; }
+    remotes.update('A', { x, y, a: p.angle, s: startS + ahead });
+    return remotes;
+  }
+  const now = performance.now();
+  ok(draftTarget(world, car, aheadRemote(150), now) !== null, 'rival à 150 devant → aspiration active');
+  ok(draftTarget(world, car, aheadRemote(DRAFT_MIN_GAP - 25), now) === null, `rival trop près (< ${DRAFT_MIN_GAP}) → rien`);
+  ok(draftTarget(world, car, aheadRemote(DRAFT_MAX_GAP + 100), now) === null, `rival trop loin (> ${DRAFT_MAX_GAP}) → rien`);
+  ok(draftTarget(world, car, aheadRemote(-150), now) === null, 'rival derrière → rien');
+  ok(draftTarget(world, car, aheadRemote(150, 'mclaren-f1', DRAFT_RANGE + 100), now) === null, `séparation latérale > ${DRAFT_RANGE} → rien`);
+  const frozen = aheadRemote(150);
+  frozen.cars.get('A').frozen = true;
+  ok(draftTarget(world, car, frozen, now) === null, 'rival figé (arrivé) → pas de sillage');
+  ok(draftTarget(world, car, new Remotes(), now) === null, 'solo (aucun distant) → rien');
+  // la traînée réduite ralentit moins en roue libre
+  const a = new Car(world, sports); a.speed = 300;
+  const b = new Car(world, sports); b.speed = 300;
+  for (let i = 0; i < 60; i++) {
+    a.update(1 / 60, { throttle: 0, steer: 0, mods: { dragMult: DRAFT_DRAG_MULT } }, 'track');
+    b.update(1 / 60, { throttle: 0, steer: 0 }, 'track');
+  }
+  ok(a.speed > b.speed, `drag ×${DRAFT_DRAG_MULT} ralentit moins en roue libre (${a.speed.toFixed(1)} vs ${b.speed.toFixed(1)})`);
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n-- idée 4 : modificateur de manche par seed --');
+{
+  ok(eventForSeed(0).id === 'none', 'seed 0 (classique) → événement neutre');
+  ok(eventForSeed(12345).id === eventForSeed(12345).id, 'déterministe : même seed → même événement');
+  const ids = new Set();
+  for (let s = 1; s <= 200; s++) ids.add(eventForSeed(s).id);
+  ok(ids.size >= 4, `variété sur 200 seeds (${ids.size} événements distincts : ${[...ids].join(',')})`);
+  let allFinite = true;
+  for (const ev of EVENTS) for (const [k, v] of Object.entries(ev.mods)) if (!Number.isFinite(v)) allFinite = false;
+  ok(allFinite, 'tous les mods sont finis');
+  const wet = EVENTS.find((e) => e.id === 'wet'), grippy = EVENTS.find((e) => e.id === 'grippy');
+  ok(wet.mods.gripMult < 1 && grippy.mods.gripMult > 1, 'mods à bon sens : mouillé réduit le grip, prise max le augmente');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n-- idée 5 : fantôme du record perso --');
+{
+  const rec = new GhostRecorder();
+  const mover = { x: 0, y: 0, angle: 0 };
+  for (let i = 0; i < 120; i++) { mover.x += 1; rec.sample(1 / 60, mover); }
+  const samples = rec.finish();
+  ok(Math.abs(samples.length - Math.round(2 * SAMPLE_HZ)) <= 1, `échantillonnage ~${SAMPLE_HZ} Hz (${samples.length} en 2 s)`);
+  let monotone = true;
+  for (let i = 1; i < samples.length; i++) if (samples[i][0] <= samples[i - 1][0]) monotone = false;
+  ok(monotone, 'horloge des échantillons monotone');
+  // interpolation linéaire + figeage aux extrémités
+  const s2 = [[0, 0, 0, 0], [1, 100, 0, 0]];
+  const mid = ghostPoseAt(s2, 0.5);
+  ok(mid && Math.abs(mid.x - 50) < 1e-6, 'pose interpolée entre deux échantillons');
+  ok(ghostPoseAt(s2, -1).x === 0 && ghostPoseAt(s2, 5).x === 100, 'avant/après : pose figée');
+  ok(ghostPoseAt([], 0) === null && ghostPoseAt(null, 0) === null, 'pas échantillons → null');
+  // angle sur le plus court arc (pas de saut ±2π au passage de ±π)
+  const wrap = [[0, 0, 0, 3.0], [1, 0, 0, -3.0]];
+  const wp = ghostPoseAt(wrap, 0.5);
+  ok(Math.abs(Math.abs(wp.a) - Math.PI) < 0.2, `interpolation d'angle par le plus court arc (a=${wp.a.toFixed(2)} ≈ ±π)`);
+  // store : ne garde que le meilleur temps, survit au JSON
+  const mem = new Map();
+  const storage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, v) };
+  const store = new GhostStore(storage);
+  ok(store.saveBest('c1', { time: 30, vehicleId: 'x', samples: s2 }) === true, 'premier ghost écrit');
+  ok(store.saveBest('c1', { time: 40, vehicleId: 'x', samples: s2 }) === false, 'temps plus lent refusé');
+  ok(store.saveBest('c1', { time: 25, vehicleId: 'y', samples: s2 }) === true, 'temps meilleur accepté');
+  ok(store.get('c1').time === 25 && store.get('c1').vehicleId === 'y', 'le record stocké est le meilleur');
+  const reloaded = new GhostStore(storage);
+  ok(reloaded.get('c1') && reloaded.get('c1').time === 25, 'rechargement depuis le storage (JSON)');
+  ok(new GhostStore(null).get('c1') === null, 'store mémoire vide au démarrage');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n-- idées 6+7 : zoom dynamique + screen shake --');
+{
+  const cam = new Camera();
+  const fakeCar = { x: 0, y: 0, angle: 0, dirX: 1, dirY: 0, speed: 0, vehicle: { stats: { topSpeed: 400 } } };
+  for (let i = 0; i < 240; i++) cam.update(1 / 60, fakeCar); // 4 s à l'arrêt
+  ok(Math.abs(cam.zoom - 1) < 0.01, `zoom de repos ≈ 1 (${cam.zoom.toFixed(3)})`);
+  fakeCar.speed = 400; // pleine vitesse : f = 1
+  for (let i = 0; i < 240; i++) cam.update(1 / 60, fakeCar);
+  ok(Math.abs(cam.zoom - (1 - ZOOM_SPEED_OUT)) < 0.01, `pleins phares → zoom ${(1 - ZOOM_SPEED_OUT).toFixed(2)} (${cam.zoom.toFixed(3)})`);
+  fakeCar.speed = 0;
+  for (let i = 0; i < 240; i++) cam.update(1 / 60, fakeCar);
+  ok(Math.abs(cam.zoom - 1) < 0.01, 'au repos le zoom revient à 1');
+  // shake : capped, décroissant, effacé par snapTo
+  cam.shake(30);
+  ok(cam.shakeAmt === 24, `shake plafonné (${cam.shakeAmt})`);
+  cam.shake(5);
+  ok(cam.shakeAmt === 24, 'un kick plus faible ne remonte pas un kick fort');
+  for (let i = 0; i < 120; i++) cam.update(1 / 60, fakeCar); // 2 s
+  ok(cam.shakeAmt === 0, `le shake s'éteint (~${(Math.log(24 / 0.2) / 5).toFixed(2)} s théoriques)`);
+  cam.shake(10);
+  cam.snapTo(5, 5);
+  ok(cam.shakeAmt === 0, 'snapTo efface le shake résiduel');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n-- idée 8 : particules de vitesse --');
+{
+  const fx = new SpeedFX();
+  for (let i = 0; i < 60; i++) fx.update(1.0, false, 1 / 60, null); // pleine vitesse, sur route
+  ok(fx.streaks.length > 5, `streaks naissent à grande vitesse (${fx.streaks.length})`);
+  for (let i = 0; i < 180; i++) fx.update(0.1, false, 1 / 60, null); // mou : plus de streaks
+  ok(fx.streaks.length === 0, 'les streaks expirent quand on ralentit');
+  const wheels = [{ x: 0, y: 0 }, { x: 10, y: 5 }];
+  for (let i = 0; i < 60; i++) fx.update(1.0, true, 1 / 60, wheels); // hors-piste
+  ok(fx.dust.length > 5, `la poussière pousse hors-piste (${fx.dust.length})`);
+  let finite = true;
+  for (const p of fx.dust) if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) finite = false;
+  ok(finite, 'particules de poussière finies');
+  for (let i = 0; i < 180; i++) fx.update(0, true, 1 / 60, wheels);
+  ok(fx.dust.length === 0, 'la poussière expire à larrêt');
+  fx.reset();
+  ok(fx.streaks.length === 0 && fx.dust.length === 0, 'reset vide tout');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n-- idée 9 : aiguille compteur à masse (spring) --');
+{
+  // mock canvas : toute méthode est un no-op appelable, toute propriété settable
+  const fn = function () { return proxy; };
+  const proxy = new Proxy(fn, {
+    get(_t, key) { if (key === Symbol.toPrimitive) return () => 0; return fn; },
+    set() { return true; },
+    apply() { return proxy; },
+  });
+  resetNeedles();
+  ok(debugNeedles().rpm === engineRpm(0, 400), 'reset : aiguille au ralenti');
+  ok(debugNeedles().vel === 0, 'reset : vélocité nulle');
+  let maxRpm = 0;
+  for (let i = 0; i < 240; i++) { // 4 s à pleine vitesse (400 km/h affiché)
+    drawDashboard(proxy, 800, 600, { speedKmh: 400, topKmh: 400, dt: 1 / 60 });
+    maxRpm = Math.max(maxRpm, debugNeedles().rpm);
+  }
+  const target = engineRpm(400, 400); // 7600 : point de passage des rapports
+  ok(maxRpm > target + 100, `le spring dépasse la cible (overshoot ${maxRpm.toFixed(0)} > ${target})`);
+  ok(Math.abs(debugNeedles().rpm - target) < 25, `l'aiguille se stabilise sur sa cible (${debugNeedles().rpm.toFixed(0)})`);
+  // marche : le spring suit les à-coups sans diverger
+  let stable = true;
+  for (let i = 0; i < 600; i++) {
+    drawDashboard(proxy, 800, 600, { speedKmh: (i % 2) * 400, topKmh: 400, dt: 1 / 60 });
+    const d = debugNeedles();
+    if (!Number.isFinite(d.rpm) || !Number.isFinite(d.vel)) stable = false;
+  }
+  ok(stable, 'spring stable sur une marche carrée (pas de NaN/divergence)');
+  resetNeedles();
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n-- idée 10 : fondu de transition --');
+{
+  ok(fadeAlpha(0, 260) === 1, 'début du fondu : opaque');
+  ok(Math.abs(fadeAlpha(130, 260) - 0.5) < 1e-9, 'mi-durée : 50%');
+  ok(fadeAlpha(260, 260) === 0 && fadeAlpha(5000, 260) === 0, 'fin de fondu : transparent (et stay)');
+  ok(fadeAlpha(100, 0) === 0 && fadeAlpha(100, -5) === 0, 'durée nulle/négative → pas de fondu');
+  let mono = true;
+  for (let t = 0; t <= 260; t += 13) if (fadeAlpha(t + 13, 260) > fadeAlpha(t, 260)) mono = false;
+  ok(mono, 'alpha décroissant monotone');
+}
+
+console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);
+process.exit(fails === 0 ? 0 : 1);

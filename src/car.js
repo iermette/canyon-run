@@ -118,13 +118,20 @@ export class Car {
     const nos = this.nos.active; // NOS injection firing (see nos.js)
     const braking = drive.throttle < 0 && this.speed > 5; // forward + brake
     const friction = surfaceFriction(surface);
+    // Round modifiers (idea 4, events.js) + draft (idea 3): pure multipliers,
+    // derived from the race seed / situation. Absent or non-finite = neutral.
+    const mods = drive.mods || null;
+    const gripMult = mods && Number.isFinite(mods.gripMult) ? mods.gripMult : 1;
+    const accelEventMult = mods && Number.isFinite(mods.accelMult) ? mods.accelMult : 1;
+    const capMult = mods && Number.isFinite(mods.capMult) ? mods.capMult : 1;
+    const dragMult = mods && Number.isFinite(mods.dragMult) ? mods.dragMult : 1;
     // Callers may omit steer (tests, AI): normalize once so undefined/NaN can
     // never leak into the slip model or the speed scrub below.
     const steer = Number.isFinite(drive.steer) ? drive.steer : 0;
 
     // ---- longitudinal (NOS multiplies the acceleration, point 2) ----
     const accelMult = (turbo ? TURBO_ACCEL_MULT : 1) * (nos ? NOS_ACCEL_MULT : 1);
-    if (drive.throttle > 0) this.speed += s.accel * accelMult * friction * dt;
+    if (drive.throttle > 0) this.speed += s.accel * accelMult * accelEventMult * friction * dt;
     else if (drive.throttle < 0) this.speed -= s.brake * friction * dt;
     else this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), ROLL_FRICTION * dt);
 
@@ -132,14 +139,16 @@ export class Car {
     // braking. On lift-off it eases to COAST_DRAG so the car coasts on inertia
     // instead of being engine-braked; the brake is what sheds speed.
     const coasting = !(drive.throttle > 0) && !(drive.throttle < 0);
-    this.speed -= this.speed * (coasting ? COAST_DRAG : DRAG) * dt;
+    // dragMult: the draft halves the drag rate while tucked behind a rival (idea 3).
+    this.speed -= this.speed * (coasting ? COAST_DRAG : DRAG) * dragMult * dt;
 
     // ---- ceiling: NOS > turbo > stock (hard clamp — never overshoots) ----
     // The stock top is the car's ceiling (rebalanced to the old NOS level), so
     // it must hard-hold: a soft ease would let the strong launch settle the car
     // above the cap (the drag equilibrium sits over it). Boost caps hard-hold
     // too. The NOS cut-off is a deliberate drop to the stock ceiling.
-    const cap = nos ? s.nosCap : turbo ? s.maxSpeed * TURBO_MAX_MULT : s.maxSpeed;
+    // capMult: the 'limiter cassé' event raises every ceiling by its share (idea 4).
+    const cap = (nos ? s.nosCap : turbo ? s.maxSpeed * TURBO_MAX_MULT : s.maxSpeed) * capMult;
     if (this.speed > cap) this.speed = cap;
     else this.speed = clamp(this.speed, s.reverseMax, cap);
 
@@ -174,7 +183,8 @@ export class Car {
     const aDemand = Math.abs(this.speed) * steerRate;                       // u/s² — centrifugal force
     // Option B: surface friction scales the grip; Option A: braking unloads the
     // rear, shrinking the lateral budget so the rear breaks loose in the turn.
-    const aAvail = A_MAX * (s.grip || 0.7) * friction * (1 - 0.4 * throttle) * (braking ? BRAKE_GRIP_MULT : 1);  // u/s² — lateral grip
+    // gripMult: the wet-road event shrinks the lateral budget, the grippy one grows it.
+    const aAvail = A_MAX * (s.grip || 0.7) * friction * gripMult * (1 - 0.4 * throttle) * (braking ? BRAKE_GRIP_MULT : 1);  // u/s² — lateral grip
     // Doseable: slip scales with the excess up to MAX_SLIP, then FLATS — the
     // slide never runs away past a controllable angle (the old min(3,…) let
     // low-grip cars pin at ~60° of slip = ice, uncontrollable).

@@ -29,6 +29,12 @@ export class NOS {
     return true;
   }
 
+  // Style-score bonus (idea 1): extra charges earned from drift points at the
+  // end of a race. main.js calls this right after resetNOS() on race start.
+  addCharges(n) {
+    if (Number.isFinite(n) && n > 0) this.charges += Math.floor(n);
+  }
+
   update(dt) {
     if (this.active) {
       this.timer -= dt;

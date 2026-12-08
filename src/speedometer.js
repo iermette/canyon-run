@@ -47,19 +47,40 @@ export function engineRpm(speedKmh, topKmh) {
 // ---- needle inertia ---------------------------------------------------------
 // A real gauge has mass: its needle lags the engine/roadspeed instead of snapping
 // to it every frame. The physics speed can jitter (drag equilibrium, slip scrub,
-// gear-shift sawtooth); showing it raw reads as an erratic needle. Both needles
-// ease exponentially toward their target — the tach faster (engine response),
-// the speedo a touch slower (damped). State is module-level: one dashboard on
-// screen at a time, and the ease self-corrects after any jump (new race/car).
+// gear-shift sawtooth); showing it raw reads as an erratic needle.
+//   · tachometer (idea 9): underdamped spring — the needle overshoots a shift and
+//     settles back, like a real gauge with mass. Semi-implicit Euler; stable for
+//     dt ≤ 0.05 (main.js clamps dt to that).
+//   · speedometer: exponential ease (a touch slower than the tach used to be).
+// State is module-level: one dashboard on screen at a time, and both self-correct
+// after any jump (new race/car via resetNeedles).
 let _rpmShown = RPM_IDLE;
 let _speedShown = 0;
-const RPM_LAG = 4.5;   // 1/s — engine + driveline response
+let _rpmVel = 0;      // idea 9: needle velocity (spring)
+let _vibPhase = 0;    // idea 9: redline vibration phase
 const SPEED_LAG = 6;   // 1/s — speedometer damping
+const RPM_SPRING_K = 120;        // stiffness — the tach has mass
+const RPM_DAMP_RATIO = 0.55;     // underdamped: visible overshoot on shifts
+const RPM_DAMP = 2 * Math.sqrt(RPM_SPRING_K) * RPM_DAMP_RATIO;
 
 // Reset the needles (call on race start so a new run doesn't ease from stale values).
 export function resetNeedles() {
   _rpmShown = RPM_IDLE;
   _speedShown = 0;
+  _rpmVel = 0;
+  _vibPhase = 0;
+}
+
+// Test hook (idées 9) : état brut des aiguilles — pas utilisé par le jeu lui-même.
+export function debugNeedles() { return { rpm: _rpmShown, vel: _rpmVel }; }
+
+// Idea 9: past the redline the needle shivers around its pin, like a real tach
+// hitting its rev limiter. Amplitude grows with the over-rev.
+function redlineJitter(rpm, dt) {
+  if (rpm <= RPM_REDLINE) return rpm;
+  _vibPhase += dt * 46; // ~7 Hz shiver
+  const over = Math.min(1, (rpm - RPM_REDLINE) / (RPM_MAX - RPM_REDLINE));
+  return rpm + Math.sin(_vibPhase) * 130 * over;
 }
 
 // ---- shared dial pieces ----------------------------------------------------
@@ -199,12 +220,13 @@ export function drawDashboard(ctx, w, h, opts = {}) {
   // the needle at max, the same limiter feel the tach already has past top.
   const maxKmh = topKmh > 0 ? topKmh + 20 : 400;
 
-  // Needle inertia: ease the shown values toward their targets (exponential,
-  // frame-rate independent via dt). The digital readout follows the eased speed
-  // so number and needle stay in sync.
+  // Needle inertia: the tach is a spring (idea 9), the speedo eases exponentially.
+  // The digital readout follows the eased speed so number and needle stay in sync.
   const dt = Math.max(0, opts.dt || 1 / 60);
-  _rpmShown += (engineRpm(speedKmh, topKmh) - _rpmShown) * Math.min(1, RPM_LAG * dt);
+  _rpmVel += (RPM_SPRING_K * (engineRpm(speedKmh, topKmh) - _rpmShown) - RPM_DAMP * _rpmVel) * dt;
+  _rpmShown += _rpmVel * dt;
   _speedShown += (speedKmh - _speedShown) * Math.min(1, SPEED_LAG * dt);
+  const vibRpm = redlineJitter(_rpmShown, dt);
 
   // Mobile compact mode: no panel background at all — a small semi-transparent
   // cluster (tach | digital km/h | speedo) sitting close together at the bottom
@@ -215,7 +237,7 @@ export function drawDashboard(ctx, w, h, opts = {}) {
     const r = Math.min(h * 0.10, w * 0.125, 50);
     const cy = h - r - 8;
     // Tight cluster: the two dials nearly touch, digital readout in the gap.
-    drawTachometer(ctx, w / 2 - r * 1.45, cy, r, _rpmShown);
+    drawTachometer(ctx, w / 2 - r * 1.45, cy, r, vibRpm);
     drawSpeedometer(ctx, w / 2 + r * 1.45, cy, r, _speedShown, { maxKmh, label: 'km/h' });
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -251,7 +273,7 @@ export function drawDashboard(ctx, w, h, opts = {}) {
   // Instruments: tach left, speedometer right, digital readout between.
   const r = Math.min(ph * 0.36, pw * 0.15);
   const cy = y0 + ph * 0.52;
-  drawTachometer(ctx, x0 + pw * 0.17, cy, r, _rpmShown);
+  drawTachometer(ctx, x0 + pw * 0.17, cy, r, vibRpm);
   drawSpeedometer(ctx, x0 + pw * 0.83, cy, r, _speedShown, { maxKmh, label: 'km/h' });
 
   // Digital km/h (follows the eased needle so both agree).
