@@ -44,3 +44,19 @@ Preuve : 6 nouvelles assertions dans tests/improvements.mjs (montée monotone,
 plafond 7900, retour au ralenti, frein inerte, no-op headless) ; suite complète
 verte ; smoke navigateur sans erreur JS, capture montrant l'aiguille au rouge
 pendant le compte à rebours avec la voiture à 0 km/h.
+
+## Son moteur en échantillon WAV varié de vitesse (inspiré de TMRh20/TMRpcm) — ✅ fait (2026-12-08)
+
+TMRpcm lit des WAV mono depuis une carte SD en variant la vitesse de lecture
+(pitch+tempo ensemble). Transposé en Web Audio : `tools/gen_engine_wav.py`
+génère `assets/engine_loop.wav` (mono 16 bits @ 22050 Hz, 24 cycles de
+combustion calés sur 2000 tr/min → boucle seamless sans click ; noyau
+harmonique sin(kφ)/k^1.3 + rafales de bruit de combustion à decay exponentiel,
+seed fixe = reproductible). `EngineAudio.loadSample()` fetch/décode une fois et
+joue le sample en boucle avec `playbackRate = rpm / ENGINE_BASE_RPM` — c'est
+cette vitesse de lecture qui EST le régime ; il passe par le même filtre/gain que
+la synthèse, conservée en renfort de graves. WAV manquant ou échec de décode →
+dégradation gracieuse vers la synthèse seule.
+
+Preuve : suite tests/improvements.mjs complète verte (no-op headless inclus) ;
+smoke navigateur port 8199 sans erreur JS, échantillon chargé et varié en course.

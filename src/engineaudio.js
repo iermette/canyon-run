@@ -8,6 +8,12 @@
 
 export const REV_IDLE = 800;   // dial idle — mirrors speedometer's RPM_IDLE
 export const REV_CEIL = 7900;  // rev ceiling while stationary (just under the 8000 pin)
+// Régime de référence de assets/engine_loop.wav (généré par tools/gen_engine_wav.py).
+// Le sample est calé sur ce régime ; playbackRate = rpm / ENGINE_BASE_RPM le fait
+// monter en pitch ET tempo avec le compte-tours — le principe de TMRpcm (WAV lu en
+// vitesse variable), transposé en Web Audio.
+export const ENGINE_BASE_RPM = 2000;
+const ENGINE_WAV = 'assets/engine_loop.wav';
 const RISE_RATE = 5200;        // rpm/s while the throttle is held on the grid
 const FALL_RATE = 3400;        // rpm/s back to idle when released
 
@@ -77,9 +83,35 @@ export class EngineAudio {
 
       this.master = master; this.filter = filter;
       this.osc1 = osc1; this.osc2 = osc2;
+      this.sampleGain = ctx.createGain();
+      this.sampleGain.gain.value = 0.9;
+      this.sampleGain.connect(filter); // le sample passe par le même shaping
+      this.loadSample(ctx);
     } catch {
       this.dead = true; // no audio device — the game stays silent, never crashes
     }
+  }
+
+  // TMRpcm-style sample layer : fetch + decode assets/engine_loop.wav once, then
+  // a looping AudioBufferSourceNode whose playbackRate IS the engine speed.
+  // Missing file / decode failure → oscillators alone still sound (graceful).
+  loadSample(ctx) {
+    if (typeof fetch !== 'function') return;
+    fetch(ENGINE_WAV)
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+      .then((ab) => ctx.decodeAudioData(ab))
+      .then((buf) => {
+        if (!this.ctx || this.dead) return;
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        // Rate initial : idle. setRpm() le pilote ensuite via setTargetAtTime.
+        src.playbackRate.value = REV_IDLE / ENGINE_BASE_RPM;
+        src.connect(this.sampleGain);
+        src.start();
+        this.sampleSrc = src;
+      })
+      .catch(() => { /* pas de sample : la synthèse oscillateurs suffit */ });
   }
 
   // rpm: engine speed (dial units); load01: 0..1 throttle-ish weight for gain/brightness.
@@ -96,6 +128,11 @@ export class EngineAudio {
       this.filter.frequency.setTargetAtTime(Math.min(6000, f * (4 + 6 * load) + 100), t, 0.05);
       const vol = 0.03 + 0.15 * load; // idle is a murmur, full throttle roars
       this.master.gain.setTargetAtTime(vol, t, 0.06);
+      if (this.sampleSrc) {
+        // Cœur du principe TMRpcm : la vitesse de lecture du WAV EST le régime.
+        const rate = Math.max(0.15, Math.min(6, r / ENGINE_BASE_RPM));
+        this.sampleSrc.playbackRate.setTargetAtTime(rate, t, 0.03);
+      }
     } catch { /* device went away mid-race: stay silent */ }
   }
 
