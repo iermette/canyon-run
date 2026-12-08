@@ -1,7 +1,7 @@
-// Engine sound synthesised from the tachometer reading (Web Audio, zero deps).
-// Two detuned oscillators (saw fundamental + square sub-octave) through a
-// lowpass whose cutoff and gain follow rpm/load — the pitch IS the engine:
-//   firing frequency ≈ rpm/60 × 2 fires per revolution = rpm/30 Hz.
+// Engine sound: real exhaust recordings (sathyaram/exhaustnotes, CC-BY-4.0) played at variable speed.
+// The TMRpcm principle: playbackRate IS the engine speed — rate = rpm × 1.35 / redline maps
+// the tachometer to pitch+tempo together. Each vehicle gets its own recording via soundFor().
+// Fallback: oscillator synthesis when no recording is available (EVs, missing files).
 // The AudioContext can only be created inside a user gesture (autoplay policy),
 // so main.js calls unlock() from introGesture(); every method is a safe no-op
 // when there is no audio device or we are running under Node (tests).
@@ -12,10 +12,8 @@ export const REV_CEIL = 7900;  // rev ceiling while stationary (just under the 8
 // Le sample est calé sur ce régime ; playbackRate = rpm / ENGINE_BASE_RPM le fait
 // monter en pitch ET tempo avec le compte-tours — le principe de TMRpcm (WAV lu en
 // vitesse variable), transposé en Web Audio.
-export const ENGINE_BASE_RPM = 2000;
-// Rétonage global : tout est joué à rpm×PITCH (sample ET oscillateurs ensemble,
-// sinon les deux couches battent entre elles). 0.6 ≈ 5 demi-tons sous le réel :
-// demande utilisateur « trop aigu ». C'est LE knob de hauteur — une seule valeur.
+// Rétonage global pour la synthèse oscillateurs (fallback uniquement).
+// Les vrais enregistrements utilisent leur propre redline par clip.
 export const ENGINE_PITCH = 0.6;
 const ENGINE_WAV = 'assets/engine_loop.wav';
 const RISE_RATE = 5200;        // rpm/s while the throttle is held on the grid
@@ -41,9 +39,12 @@ export class EngineAudio {
     this.ctx = null;
     this.dead = false;      // no Web Audio (old browser / Node): stay silent forever
     this.master = null;     // load-scaled gain node
-    this.osc1 = null;       // saw, fundamental
+    this.osc1 = null;       // saw, fundamental (fallback synthesis)
     this.osc2 = null;       // square, sub-octave (thump)
     this.filter = null;
+    this.voiceClipId = null; // current vehicle's exhaust recording
+    this.voiceSrc = null;    // AudioBufferSourceNode for the real recording
+    this.voiceGain = null;   // gain node for the voice layer
   }
 
   // Must be called synchronously inside a user gesture (first key/click).
@@ -92,15 +93,18 @@ export class EngineAudio {
       this.osc1 = osc1; this.osc2 = osc2;
       this.sampleGain = ctx.createGain();
       this.sampleGain.gain.value = 0.9;
-      this.sampleGain.connect(filter); // le sample passe par le même shaping
+      this.sampleGain.connect(filter); // le sample de synthèse passe par le même shaping
+      this.voiceGain = ctx.createGain();
+      this.voiceGain.gain.value = 1.0;
+      this.voiceGain.connect(comp); // la voix réelle bypass le filtre (déjà équilibrée)
       this.loadSample(ctx);
+      this.loadVoice(ctx);
     } catch {
       this.dead = true; // no audio device — the game stays silent, never crashes
     }
   }
 
-  // TMRpcm-style sample layer : fetch + decode assets/engine_loop.wav once, then
-  // a looping AudioBufferSourceNode whose playbackRate IS the engine speed.
+  // TMRpcm-style synthesis fallback: fetch + decode assets/engine_loop.wav once.
   // Missing file / decode failure → oscillators alone still sound (graceful).
   loadSample(ctx) {
     if (typeof fetch !== 'function') return;
@@ -113,12 +117,45 @@ export class EngineAudio {
         src.buffer = buf;
         src.loop = true;
         // Rate initial : idle. setRpm() le pilote ensuite via setTargetAtTime.
-        src.playbackRate.value = REV_IDLE / ENGINE_BASE_RPM;
+        src.playbackRate.value = REV_IDLE / 2000; // ENGINE_BASE_RPM was 2000
         src.connect(this.sampleGain);
         src.start();
         this.sampleSrc = src;
       })
       .catch(() => { /* pas de sample : la synthèse oscillateurs suffit */ });
+  }
+
+  // Load the real exhaust recording for the current vehicle.
+  loadVoice(ctx) {
+    if (!this.voiceClipId || typeof fetch !== 'function') return;
+    const path = `assets/engine_sounds/${this.voiceClipId}.wav`;
+    fetch(path)
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+      .then((ab) => ctx.decodeAudioData(ab))
+      .then((buf) => {
+        if (!this.ctx || this.dead) return;
+        // Stop the previous voice source if any
+        if (this.voiceSrc) {
+          try { this.voiceSrc.stop(); } catch {}
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        src.playbackRate.value = 1.0; // setRpm() will drive it
+        src.connect(this.voiceGain);
+        src.start();
+        this.voiceSrc = src;
+      })
+      .catch(() => { /* missing recording → synthesis fallback is enough */ });
+  }
+
+  // Set the current vehicle's exhaust recording.
+  setVoice(clipId) {
+    if (this.dead || clipId === this.voiceClipId) return;
+    this.voiceClipId = clipId;
+    if (this.ctx && !this.dead) {
+      this.loadVoice(this.ctx);
+    }
   }
 
   // rpm: engine speed (dial units); load01: 0..1 throttle-ish weight for gain/brightness.
@@ -127,22 +164,28 @@ export class EngineAudio {
     try {
       const t = this.ctx.currentTime;
       const r = Math.max(200, Math.min(9000, rpm));
-      // Tout est rétoné d'un même facteur : fundamental ET sample suivent rp/30.
+      const load = Math.max(0, Math.min(1, load01));
+      
+      // Real recording layer: playbackRate IS the engine speed.
+      if (this.voiceSrc && this.voiceClipId) {
+        import('./engineSounds.js').then(m => {
+          const rate = m.playbackRate(r, this.voiceClipId);
+          this.voiceSrc.playbackRate.setTargetAtTime(rate, t, 0.03);
+        }).catch(() => {});
+      }
+      
+      // Synthesis fallback layer: oscillators + lowpass.
       const rp = r * ENGINE_PITCH;
       const f = Math.max(16, rp / 30); // firing frequency — the pitch of the engine
-      const load = Math.max(0, Math.min(1, load01));
       this.osc1.frequency.setTargetAtTime(f, t, 0.03);
       this.osc2.frequency.setTargetAtTime(f / 2, t, 0.03);
       // Brighter + louder under load; the lowpass opens with revs so top-end screams.
-      // Plafond relevé (6000→11000) et coefficients plus hauts : l'assourdissement
-      // venait du filtre trop fermé + compresseur serré, pas de la hauteur seule.
       this.filter.frequency.setTargetAtTime(Math.min(11000, 250 + f * (8 + 14 * load)), t, 0.05);
       const vol = 0.03 + 0.15 * load; // idle is a murmur, full throttle roars
       this.master.gain.setTargetAtTime(vol, t, 0.06);
       if (this.sampleSrc) {
-        // Cœur du principe TMRpcm : la vitesse de lecture du WAV EST le régime,
-        // rétonée par ENGINE_PITCH comme les oscillateurs.
-        const rate = Math.max(0.12, Math.min(6, rp / ENGINE_BASE_RPM));
+        // Cœur du principe TMRpcm : la vitesse de lecture du WAV EST le régime.
+        const rate = Math.max(0.12, Math.min(6, rp / 2000));
         this.sampleSrc.playbackRate.setTargetAtTime(rate, t, 0.03);
       }
     } catch { /* device went away mid-race: stay silent */ }

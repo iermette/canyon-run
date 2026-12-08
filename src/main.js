@@ -26,6 +26,7 @@ import { GhostRecorder, ghostPoseAt, GhostStore } from './ghost.js';  // idée 5
 import { SpeedFX } from './speedfx.js';                               // idée 8 : particules de vitesse
 import { fadeAlpha } from './utils.js';                                // idée 10 : fondu de transition
 import { EngineAudio, CountdownRevs } from './engineaudio.js';           // bruit moteur calé sur le régime + réving sur place
+import { soundFor } from './engineSounds.js';                           // mapping véhicule → enregistrement d'échappement
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -170,7 +171,9 @@ net.on('countdown', (m) => {
   // Own car uses the vehicle id the server broadcast, so everyone's windows
   // show the same sprite for every player (startRace() only covers solo).
   const me = m.players.find((pl) => pl.id === myId);
-  car.setVehicle(vehicleById(me ? me.vehicleId : garage.selected.id));
+  const ownVehicle = vehicleById(me ? me.vehicleId : garage.selected.id);
+  car.setVehicle(ownVehicle);
+  engineAudio.setVoice(soundFor(ownVehicle)); // MP: charge l'enregistrement du véhicule diffusé par le serveur
   car.resetNOS(); // fresh NOS packs each race (point 2)
   if (pendingNosBonus > 0) { car.nos.addCharges(pendingNosBonus); pendingNosBonus = 0; } // idée 1 : bonus de la manche précédente
   driftScore.reset(); ghostRec.reset(); speedFX.reset(); nearMissSeen.clear(); popups.length = 0; draftActive = false; prevTurboOn = false;
@@ -394,6 +397,7 @@ function startRace() {
   soloNewRecord = false;
   soloRecordLogged = false;
   car.setVehicle(garage.selected);
+  engineAudio.setVoice(soundFor(garage.selected)); // charge l'enregistrement d'échappement du véhicule
   car.resetNOS(); // fresh NOS packs each race (point 2)
   if (pendingNosBonus > 0) { car.nos.addCharges(pendingNosBonus); pendingNosBonus = 0; } // idée 1 : bonus style
   driftScore.reset();   // idée 1 : nouveau score de manche
