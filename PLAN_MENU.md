@@ -1,0 +1,215 @@
+# Plan menu — 10 idées de logique de menu
+
+> Créé le 2026-12-09, à la suite de l'arc UI/gameplay de `PLAN_ACTION.md` (9/9 livrées).
+> Périmètre : uniquement la logique de menu (garage, roue, circuit, pause, options, lobby MP,
+> podium/scoreboard, toasts, indices manette). Pas de HUD de course, pas de génération de monde.
+> Les numéros M1..M10 reprennent les 10 propositions validées ; l'ordre d'implémentation diffère.
+
+## État des lieux (ancres vérifiées dans le code)
+
+- Pause = booléen pur (`src/pause.js:10-47`) + overlay texte à touches figées
+  (`src/main.js:936-986` : Échap/P, G, O).
+- Toute la navigation est en front `wasPressed` (`src/garage.js:258-265`,
+  `src/circuitmenu.js:103-124`, `src/settings.js:52`) ; `input.isDown` existe déjà
+  (`src/input.js:97`) ; `mapGamepad` traduit manette→codes (`src/input.js:39-63`).
+- Lobby : le serveur broadcast déjà `vehicleId` par joueur (`server/room.js:418-420` et
+  `:590`) mais `drawLobbyChips` (`src/garage.js:1039-1064`) n'affiche que nom + pastille
+  couleur + ✓ ; le countdown `confirmUntil` est déjà affiché (`src/garage.js:1029-1033`).
+- Garage : `rebuild()` (`src/garage.js:186-208`) ne filtre que (région + query) ; aucun tri,
+  aucun favori. `vehicleById` vit dans `src/bump.js:15` avec repli `VEHICLES[0]`.
+- Scoreboard : colonnes POS/PILOTE/VOITURE/TEMPS/PTS (`src/main.js:1296-1332`) ; pas d'écart
+  au leader ; `bestFor` par voiture (idée 5 de `PLAN_ACTION.md`, `src/records.js`) inutilisé
+  en MP ; `vehicleId` déjà dans les résultats (`server/room.js:444`).
+- Fin de manche MP : « Suivant » retire toujours la catégorie du pool (`nextRound`/`drawFamily`,
+  `server/room.js`) ; solo FINISHED : R/Space → garage (`src/main.js:739-741`).
+- Retour incohérent : circuit Échap→'back' solo seulement (`src/circuitmenu.js:104,314-322`) ;
+  garage Échap = effacer filtre/query sinon rien (`src/garage.js:275-277`), impossible de
+  revenir à la roue ; pause sans menu.
+- Options : `SETTINGS_STEP = 10` (`src/settings.js:7`), pas de reset, volumes réglés à l'aveugle.
+- Les popups existants sont world-space gameplay (`drawPopups`, `src/main.js:868`) ; aucun
+  retour screen-space pour les actions de menu.
+
+## Ordre d'implémentation (indépendance d'abord, le structurel en dernier)
+
+1. **M3** — lobby : voiture de chaque joueur sur les chips (petit, `garage.js` seul).
+2. **M5** — scoreboard : Δ au leader + record perso ★ (`main.js` + `records.js`).
+3. **M10** — toasts screen-space (nouveau module pur + câblage).
+4. **M2** — auto-répétition tenue (helper pur partagé, 3 surfaces).
+5. **M9** — options : reset aux défauts + échantillon test (`settings.js` + audio).
+6. **M8** — indices gamepad (device-tracking + glyphs).
+7. **M1** — pause menu navigable (`pause.js` + `main.js`).
+8. **M4** — garage : tri + favoris persistés (`garage.js` + nouveau module favoris).
+9. **M6** — MP : revanche depuis le scoreboard (`server/room.js` + `main.js` + test MP).
+10. **M7** — pile d'overlays + retour unifié (structurel : redefine le back de toutes les
+    surfaces touchées par le reste, donc en dernier).
+
+Chaque idée = un commit explicite (fichiers nommés, jamais `-a`), avec sa section de test
+dans `tests/improvements.mjs` (ou `tests/multiplayer.mjs` pour M6) et `npm test` vert avant
+de cocher les cases.
+
+---
+
+## M1 — Pause : menu navigable au curseur
+
+**But** : remplacer l'overlay texte à touches figées par un vrai menu (items, curseur,
+validation), tout en gardant les raccourcis clavier existants. Joueur manette inclus.
+
+- [ ] Fichiers : `src/pause.js` (nouvelle classe `PauseMenu` pure, moule `SettingsMenu`),
+  `src/main.js` (draw + branche input racing/pause), `tests/improvements.mjs`.
+- [ ] Étapes : items [REPRENDRE, OPTIONS, QUITTER vers garage (solo) / ABANDONNER (mp)] ;
+  curseur ↑↓ + Entrée/Space valide ; Échap/P reste « rependre » direct, G/O restent raccourcis ;
+  item focus en ambré pulsé, autres en gris ; la sim reste gelée pendant que le menu est ouvert.
+- [ ] Critère : même fonction qu'aujourd'hui au clavier ; la navigation curseur fonctionne au
+  clavier ET manette (codes traduits par `mapGamepad`) ; aucun changement de la machine à phases.
+- [ ] Test : `tests/improvements.mjs` — section pause-menu (curseur, validation → action,
+  garde mp/solo), tests pause existants verts.
+
+## M2 — Auto-répétition tenue sur listes et valeurs
+
+**But** : tenir ↓ (ou une flèche) pour parcourir une liste/régler une valeur au lieu de masher.
+
+- [ ] Fichiers : nouveau `src/repeat.js` (helper pur), `src/garage.js` (liste + région),
+  `src/circuitmenu.js` (champs), `src/settings.js` (valeurs), `tests/improvements.mjs`.
+- [ ] Étapes : `shouldRepeat(tenuMs, delay = 350, rate = 110)` — premier répétitif après
+  `delay`, puis un pas tous les `rate` ms ; branché sur `input.isDown` (déjà là,
+  `src/input.js:97`) dans les trois surfaces ; un appui simple reste exactement 1 pas.
+- [ ] Critère : tenu 1 s ≈ 7 pas (1 initial + 6 répétitifs) ; touché = 1 pas ; zéro changement
+  du front `wasPressed` pour les autres touches.
+- [ ] Test : `tests/improvements.mjs` — section repeat (fake input tenu/tappable, comptage de
+  pas par surface).
+
+## M3 — Lobby MP : la voiture de chaque joueur sur les chips
+
+**But** : voir sur quoi chaque joueur a pické avant de valider sa propre voiture.
+
+- [ ] Fichiers : `src/garage.js` (`drawLobbyChips` + helper pur exporté),
+  `tests/improvements.mjs`.
+- [ ] Étapes : helper `chipVehicleShort(id)` — `VEHICLES.find(v => v.id === id)` (pas le repli
+  `VEHICLES[0]` de `vehicleById`), short en gris discret après le nom (`· SHORT`) ; largeur de
+  chip recalculée avec le short ; estimation par chip 130→175 px pour le centrage ; le ✓/✗
+  reste le signal principal (la couleur ne porte jamais l'info seule).
+- [ ] Critère : chaque chip montre la voiture pickée ; vehicleId inconnu/absent → pas de short,
+  pas de crash ; les chips wrapent toujours sans déborder.
+- [ ] Test : `tests/improvements.mjs` — section lobby chips (helper pur : id connu/inconnu/
+  absent ; draw via le ctx Proxy existant avec `measureText` stubé).
+
+## M4 — Garage : tri + favoris persistés
+
+**But** : retrouver ses voitures d'habitude et ranger la liste de 267.
+
+- [ ] Fichiers : nouveau `src/favorites.js` (store localStorage injectable, moule
+  `SettingsStore`), `src/garage.js` (tri + étoile + chip « ★ Favoris »),
+  `tests/improvements.mjs`.
+- [ ] Étapes : cycle de tri nom / era / vitesse max / grip via touche (T) + bouton barre
+  d'action ; favori par ligne via F (ligne curseur) ou clic sur l'étoile ; persistance
+  `canyon.favorites.v1` ; chip « ★ Favoris » dans la rangée région (filtre + tri favoris).
+- [ ] Critère : tri stable, persistance après rechargement (storage injecté dans les tests),
+  filtre favoris combinable avec région/query, aucune régression du picker (mémoire #60 :
+  `rebuild()` reste appelé au constructeur).
+- [ ] Test : `tests/improvements.mjs` — section favoris/tri (ordre trié, round-trip storage,
+  filtre chip, rebuild au constructeur intact).
+
+## M5 — Scoreboard : écart Δ au leader + record perso ★
+
+**But** : lire l'écart avec le gagnant et voir quand on bat son meilleur temps par voiture.
+
+- [ ] Fichiers : `src/main.js` (`drawScoreboard`), `src/records.js` (helper pur de formatage
+  Δ), `tests/improvements.mjs`.
+- [ ] Étapes : colonne Δ (temps − temps du 1er, format `+1.24s` ; DNF si non classé) ;
+  helper pur `fmtDelta(time, best)` ; ★ sur une ligne quand le temps bat le `bestFor`
+  (circuit, voiture) de cette voiture en MP (clé = circuitKey + vehicleId, données déjà
+  disponibles côté client via le broadcast ou records locaux solo — périmètre MP : utiliser
+  les données du scoreboard, pas de novo store serveur).
+- [ ] Critère : Δ du vainqueur = « — » ; DNF = « DNF » sans Δ ; ★ uniquement si record perso
+  battu (pas record circuit — celui-là existe déjà) ; colonnes existantes inchangées.
+- [ ] Test : `tests/improvements.mjs` — section Δ/★ (fmtDelta pur : positif/négatif/DNF/null,
+  logique ★ avec records mockés, draw Proxy).
+
+## M6 — MP : « Revanche » depuis le scoreboard
+
+**But** : refaire la même catégorie (nouveau seed) sans qu'elle soit retirée du pool.
+
+- [ ] Fichiers : `server/room.js` (`nextRound(rematch)` + action client `'rematch'`),
+  `src/main.js` (2e bouton REVANCHE sur le scoreboard + branche input scoring),
+  `tests/multiplayer.mjs`.
+- [ ] Étapes : côté serveur : si `rematch`, `drawFamily` est ignoré (la catégorie stay dans le
+  pool), nouveau seed tiré, reset des joueurs, broadcast lobby comme `nextRound` ; côté client :
+  bouton + touche (R) envoient `{t:'rematch'}` ; « Suivant » inchangé (élimination + re-tirage).
+- [ ] Critère : revanche = même famille, seed différent, ready remis à false pour tout le monde ;
+  Suivant = comportement actuel exact ; spectateurs inclus dans le broadcast.
+- [ ] Test : `tests/multiplayer.mjs` — 2 manches : revanche (famille identique, seed changé,
+  ✓ tombés) puis Suivant (famille tirée du pool restant, élimination appliquée).
+
+## M7 — Retour unifié + pile d'overlays
+
+**But** : Échap/B recule toujours d'un niveau, jamais de cul-de-sac ; les overlays s'empilent
+et se dé-empilent proprement (le piège « menu flow as booleans breaks on the third overlay »).
+
+- [ ] Fichiers : `src/main.js` (pile d'écrans + branches input/draw), `src/garage.js`
+  (Échap picker→roue), `src/pause.js`, `src/settings.js`, `src/circuitmenu.js` (bouton retour
+  aussi en mp en lecture seule ? non — window serveur : retour solo seulement, inchangé).
+- [ ] Étapes : pile minimale `[{screen, focus}]` : options empilées sur pause/course/garage,
+  pop → écran précédent avec curseur restauré ; hiérarchie : picker → roue → (nom déjà saisi en
+  MP : ne pas reculer au-delà) ; circuit solo → garage ; Échap/B = pop, les contracts
+  `'back'`/`'confirm'` des modules purs sont conservés.
+- [ ] Critère : depuis options (ouverte depuis pause) Échap revient en pause avec le même
+  curseur ; depuis le picker sans filtre Échap revient à la roue ; en MP on ne perd jamais
+  l'état de connexion/lobby ; aucun écran sans issue.
+- [ ] Test : `tests/improvements.mjs` — section pile (push/pop, restauration du focus,
+  hiérarchie picker→roue) + parcours manuel navigateur (vérification user).
+
+## M8 — Gamepad : indices qui suivent l'appareil
+
+**But** : le joueur manette voit les bons glyphes (A/B/X/Y) au lieu de « ENTRÉE »/« Échap ».
+
+- [ ] Fichiers : `src/input.js` (`lastDevice` + helper pur `hintFor`), `src/garage.js` et
+  `src/main.js` (rangées d'indices : barre d'action garage, pause, options, circuit, intro).
+- [ ] Étapes : `lastDevice` ('key' | 'gp') mis à jour à chaque front (une touche clavier
+  physique ou un bouton gamepad actif) ; `hintFor(device, action)` pur → texte d'indice ;
+  mapping gamepad : A=valider/Entrée, B=retour/Échap, Y=options, X=aléatoire (circuit),
+  D-pad=↑↓←→ ; les textes clavier existants deviennent le variante 'key'.
+- [ ] Critère : chaque indice affiche la touche effective de l'appareil courant ; bascule
+  immédiate au prochain input ; aucun indice « clavier seul » quand la manette a la main.
+- [ ] Test : `tests/improvements.mjs` — section hints (hintFor pur par appareil/device,
+  front de bascule key↔gp), tests `mapGamepad` existants verts.
+
+## M9 — Options : reset aux défauts + échantillon test
+
+**But** : revenir aux réglages par défaut en un item, et entendre ce qu'on règle.
+
+- [ ] Fichiers : `src/settings.js` (5e item « Réinitialiser »), `src/main.js` (validation :
+  reset + échantillon), `src/engineaudio.js` (helper court si nécessaire),
+  `tests/improvements.mjs`.
+- [ ] Étapes : item « Réinitialiser les réglages » (Entrée → écrit `SETTINGS_DEFAULTS`, toast
+  si M10 déjà livré) ; sur un item volume, valider (Entrée sans ←→) joue un échantillon
+  ~1 s (moteur ou musique selon l'item) via le chemin audio existant ; ←→ restent le réglage.
+- [ ] Critère : reset → exactly `SETTINGS_DEFAULTS` + persistance ; l'échantillon ne coupe pas
+  la musique en cours (mixer existant) ; volumes appliqués immédiatement comme aujourd'hui.
+- [ ] Test : `tests/improvements.mjs` — section options (reset → défauts exacts, validation
+  volume → sample joué via faux audio, menu 5 items navigable).
+
+## M10 — Toasts screen-space
+
+**But** : un retour transitoire discret pour les actions de menu (contrairement aux popups
+world-space de gameplay).
+
+- [ ] Fichiers : nouveau `src/toasts.js` (file pure : push/ttl/plafond), `src/main.js`
+  (câblage + draw dans `drawScene`), sites d'appel (record solo, randomize garage/circuit,
+  reset options, join/leave MP), `tests/improvements.mjs`.
+- [ ] Étapes : API `ToastQueue` : `push(text)`, `update(dt)`, `draw(ctx,w,h)` ; ttl ~2.5 s,
+  max 3 empilés (top-center, fondu entrée/sortie) ; câblages : `soloNewRecord` (déjà détecté,
+  `src/main.js:97`), bouton aléatoire garage, randomize circuit (M-noveau), reset options (M9),
+  évènements MP join/leave si déjà broadcastés.
+- [ ] Critère : les toasts n'interceptent aucun input (purement visuels) ; plafond 3 ;
+  expiration propre ; zéro régression du draw principal.
+- [ ] Test : `tests/improvements.mjs` — section toasts (file pure : push/expiration/plafond,
+  draw via ctx Proxy, câblage record solo déclenche un push).
+
+---
+
+## Definition of done (chaque idée)
+
+- [ ] Section de test verte en isolation, puis `npm test` complet vert (11 maillons, `smoke: OK`).
+- [ ] `aft_inspect` propre sur les fichiers touchés (pas de nouvelle erreur/avertissement).
+- [ ] Cases de l'idée cochées + bloc « Livrée » au format de `PLAN_ACTION.md`.
+- [ ] Commit explicite (fichiers nommés, jamais `-a` ; les `.wav`/artefacts untracked restent).
