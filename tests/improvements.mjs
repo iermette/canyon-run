@@ -16,7 +16,7 @@ import { drawDashboard, resetNeedles, debugNeedles, engineRpm } from '../src/spe
 import { fadeAlpha, closestPointOnSegment } from '../src/utils.js';
 import { CountdownRevs, EngineAudio, REV_IDLE, REV_CEIL, squealGain, beepHz, SQUEAL_SLIP, SQUEAL_MIX } from '../src/engineaudio.js';
 import { Input, mapGamepad } from '../src/input.js';
-import { Pause } from '../src/pause.js';
+import { Pause, PauseMenu } from '../src/pause.js';
 import { TitleMusic } from '../src/titlemusic.js';
 import { SettingsStore, SettingsMenu, SETTINGS_ITEMS, SETTINGS_STEP } from '../src/settings.js';
 import { minimapBox, fitProjection, nextCheckpointS, arrowFor, drawMinimap } from '../src/minimap.js';
@@ -1086,6 +1086,53 @@ console.log('\n-- M10 : toasts screen-space (file transitoire) --');
   let drewEmpty = true;
   try { qEmpty.draw(ctx, 1280, 720); } catch { drewEmpty = false; }
   ok(drewEmpty, 'draw : file vide → no-op sans throw');
+}
+
+console.log('\n-- M1 : menu pause navigable au curseur (PauseMenu) --');
+{
+  // Fake input : wasPressed ne répond vrai qu'aux codes passés (moule des sections).
+  const tap = (...codes) => { const set = new Set(codes); return { wasPressed: (c) => set.has(c) }; };
+
+  // Curseur : ↑↓ déplacent le focus, boucle aux extrémités.
+  const m = new PauseMenu('solo');
+  ok(m.cursor === 0 && m.item.action === 'resume', 'PauseMenu solo : curseur initial sur REPRENDRE');
+  ok(m.items.length === 3, 'solo : 3 items [REPRENDRE, OPTIONS, quitter]');
+  m.move(1);
+  ok(m.cursor === 1 && m.item.action === 'options', 'move(+1) : curseur sur OPTIONS');
+  m.move(1);
+  ok(m.cursor === 2 && m.item.action === 'quit', 'move(+1) : curseur sur QUITTER');
+  m.move(1);
+  ok(m.cursor === 0, 'move(+1) depuis la queue : boucle en tête');
+  m.move(-1);
+  ok(m.cursor === 2, 'move(-1) depuis la tête : boucle en queue');
+
+  // Validation Entrée/Space → action de l'item focalisé.
+  ok(m.update(tap('Enter')) === 'quit', 'Entrée sur QUITTER → action quit');
+  m.reset();
+  ok(m.cursor === 0, 'reset : curseur remis en tête');
+  ok(m.update(tap('Space')) === 'resume', 'Space sur REPRENDRE → action resume');
+
+  // Échap/P → reprise directe, quel que soit le curseur (raccourci conservé).
+  m.move(1); // focus OPTIONS
+  ok(m.update(tap('Escape')) === 'resume', 'Échap : reprise directe même si le focus est sur OPTIONS');
+  ok(m.update(tap('KeyP')) === 'resume', 'P : reprise directe');
+
+  // Raccourcis G/O conservés indépendamment du curseur.
+  ok(m.update(tap('KeyG')) === 'quit', 'G : raccourci quitter');
+  ok(m.update(tap('KeyO')) === 'options', 'O : raccourci options');
+  ok(m.update(tap()) === null, 'aucune touche active → null');
+
+  // Garde mp/solo : seul l'item « quitter » change de libellé ; l'action reste quit.
+  const solo = new PauseMenu('solo');
+  const mp = new PauseMenu('mp');
+  ok(solo.items[2].label === 'QUITTER VERS LE GARAGE', 'solo : item 3 « QUITTER VERS LE GARAGE »');
+  ok(mp.items[2].label === 'ABANDONNER LA MANCHE', 'mp : item 3 « ABANDONNER LA MANCHE »');
+  ok(solo.items[2].action === 'quit' && mp.items[2].action === 'quit', 'solo et mp : item 3 → action quit');
+  ok(mp.items[0].label === 'REPRENDRE' && mp.items[1].label === 'OPTIONS', 'mp : items 1-2 identiques au solo');
+
+  // Mode inconnu → repli sur la liste solo (pas de crash, 3 items).
+  const repli = new PauseMenu('k7');
+  ok(repli.items.length === 3 && repli.item.label === 'REPRENDRE', 'mode inconnu : repli solo, 3 items');
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);

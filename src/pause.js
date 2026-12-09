@@ -46,3 +46,52 @@ export class Pause {
     return false;
   }
 }
+
+// Idée M1 : menu pause navigable au curseur (moule SettingsMenu). La machine à
+// états (Pause) ci-dessus reste la référence pour on/off/guard/steps ; ce module
+// ajoute la navigation (curseur ↑↓, validation Entrée/Space) et résout l'action
+// de l'item focalisé. Échap/P reste « reprendre » direct, G/O restent des
+// raccourcis quitte/options — la sim reste gelée tant que Pause.on est vrai.
+export const PAUSE_ITEMS = {
+  solo: [
+    { action: 'resume', label: 'REPRENDRE' },
+    { action: 'options', label: 'OPTIONS' },
+    { action: 'quit', label: 'QUITTER VERS LE GARAGE' },
+  ],
+  mp: [
+    { action: 'resume', label: 'REPRENDRE' },
+    { action: 'options', label: 'OPTIONS' },
+    { action: 'quit', label: 'ABANDONNER LA MANCHE' },
+  ],
+};
+
+export class PauseMenu {
+  constructor(mode = 'solo') {
+    this.mode = mode; // 'solo' | 'mp' — seul le libellé de l'item « quitter » change
+    this.cursor = 0;
+  }
+
+  get items() { return PAUSE_ITEMS[this.mode] || PAUSE_ITEMS.solo; }
+
+  reset() { this.cursor = 0; }
+
+  get item() { return this.items[this.cursor]; }
+
+  move(dy) {
+    const n = this.items.length;
+    this.cursor = (this.cursor + dy + n) % n;
+  }
+
+  // Une frame de navigation : ↑ ↓ déplacent le curseur, Entrée/Space valide l'item
+  // focalisé, Échap/P reprend direct, G quitte, O ouvre les options. Renvoie
+  // l'action ('resume' | 'options' | 'quit') ou null si aucune touche active.
+  update(input) {
+    if (input.wasPressed('ArrowUp')) this.move(-1);
+    if (input.wasPressed('ArrowDown')) this.move(1);
+    if (input.wasPressed('Enter') || input.wasPressed('Space')) return this.item.action;
+    if (input.wasPressed('Escape') || input.wasPressed('KeyP')) return 'resume';
+    if (input.wasPressed('KeyG')) return 'quit';
+    if (input.wasPressed('KeyO')) return 'options';
+    return null;
+  }
+}

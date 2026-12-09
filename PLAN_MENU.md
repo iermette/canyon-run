@@ -55,15 +55,33 @@ de cocher les cases.
 **But** : remplacer l'overlay texte à touches figées par un vrai menu (items, curseur,
 validation), tout en gardant les raccourcis clavier existants. Joueur manette inclus.
 
-- [ ] Fichiers : `src/pause.js` (nouvelle classe `PauseMenu` pure, moule `SettingsMenu`),
+- [x] Fichiers : `src/pause.js` (nouvelle classe `PauseMenu` pure, moule `SettingsMenu`),
   `src/main.js` (draw + branche input racing/pause), `tests/improvements.mjs`.
-- [ ] Étapes : items [REPRENDRE, OPTIONS, QUITTER vers garage (solo) / ABANDONNER (mp)] ;
+- [x] Étapes : items [REPRENDRE, OPTIONS, QUITTER vers garage (solo) / ABANDONNER (mp)] ;
   curseur ↑↓ + Entrée/Space valide ; Échap/P reste « rependre » direct, G/O restent raccourcis ;
   item focus en ambré pulsé, autres en gris ; la sim reste gelée pendant que le menu est ouvert.
-- [ ] Critère : même fonction qu'aujourd'hui au clavier ; la navigation curseur fonctionne au
+- [x] Critère : même fonction qu'aujourd'hui au clavier ; la navigation curseur fonctionne au
   clavier ET manette (codes traduits par `mapGamepad`) ; aucun changement de la machine à phases.
-- [ ] Test : `tests/improvements.mjs` — section pause-menu (curseur, validation → action,
+- [x] Test : `tests/improvements.mjs` — section pause-menu (curseur, validation → action,
   garde mp/solo), tests pause existants verts.
+
+> **Livrée.** Module `src/pause.js` : `PauseMenu` — classe pure d'état (`mode`, `cursor`,
+> getter `items` avec repli solo, `move(dy)` ± boucle, `reset`, `update(input)` → action) — et
+> `PAUSE_ITEMS` : listes solo/mp ne différant que par l'item « quitter » (« QUITTER VERS LE
+> GARAGE » / « ABANDONNER LA MANCHE », même action `quit`). La machine à états `Pause`
+> existante (on/off/guard/steps) reste la référence, inchangée : la sim reste gelée tant que
+> `Pause.on`. Rendu : `drawPauseMenu(ctx, w, h, menu, now)` dans `src/main.js` — voile
+> `rgba(6,8,12,0.74)`, titre PAUSE `#f5a623` (contour noir), ligne de contexte solo/mp, items
+> au focus ambré `#ffd23e` pulsé `0.62+0.38·sin(now/300)` contre gris `#8fa3bf`, pied
+> « ↑ ↓ naviguer · Entrée valider · Échap reprendre », le tout en Courier New. Câblage
+> `src/main.js` : branche pause (`pauseMenu.update(input)` → dispatch `resume` / `quit` — en mp
+> `net.send quit` + retour garage / `options`), branche hold (`pauseMenu.reset()` à l'ouverture
+> uniquement, `hold` étant un front) et appel de draw sur la scène gelée. Manette : curseur +
+> validation via `mapGamepad` (D-pad → ↑↓, A/RB → Enter/Space) ; Échap/P/G/O restent clavier.
+> Aucun écart vs les étapes. Tests : `tests/improvements.mjs` — section M1, 19 assertions
+> (curseur initial + move/wrap ±, validation Entrée/Space, reset, Échap/P reprise directe, G/O,
+> cas null, libellés solo/mp item 3, repli mode inconnu) ; isolé vert puis `npm test` complet
+> vert (`smoke: OK`).
 
 ## M2 — Auto-répétition tenue sur listes et valeurs
 
