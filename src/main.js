@@ -293,6 +293,7 @@ introImg.src = 'assets/intro.png';
 const titleMusic = new TitleMusic('assets/Checkpoint Alpha.mp3');
 const engineAudio = new EngineAudio();   // synthèse Web Audio : le pitch suit le compte-tours
 const countdownRevs = new CountdownRevs(); // réving sur place avant le GO (pas de physique)
+let lastCountdownDigit = null; // idée 9 : bip à chaque chiffre nouveau du décompte (re-set à l'entrée en phase)
 titleMusic.start(); // best-effort: resolves false when blocked, no side effect
 
 // Finish-line assets (ComfyUI-generated, tools/gen_finish.mjs): checkered flag +
@@ -535,8 +536,8 @@ function frameBody(now, dt) {
     // Idée 2 : la phase a changé sous le modal (départ MP serveur, fin de manche) —
     // on le referme : il ne vit que depuis garage/circuit, ou une pause en course.
     if (settingsOpen && phase !== 'garage' && phase !== 'circuit') settingsOpen = false;
-    if (phase === 'racing') { goFlashUntil = now + GO_FLASH_MS; camera.shake(16); }
-    if (phase === 'countdown') countdownRevs.reset(); // nouveau décompte : régime au ralenti
+    if (phase === 'racing') { goFlashUntil = now + GO_FLASH_MS; camera.shake(16); engineAudio.countdownBeep(0); } // idée 9 : bip aigu au GO (solo et MP)
+    if (phase === 'countdown') { countdownRevs.reset(); lastCountdownDigit = null; } // nouveau décompte : régime au ralenti + bips à venir
     if (phase !== 'countdown' && phase !== 'racing') engineAudio.silence(); // garage/menu/tableau : plus de moteur
     lastPhase = phase;
     phaseChangedAt = now;
@@ -564,6 +565,13 @@ function frameBody(now, dt) {
     dispatchCircuitAction(circuitMenu.update(input));
   } else if (phase === 'countdown') {
     gameState.update(dt, world); // checkered countdown display
+    // Idée 9 : bip à chaque changement de chiffre — même formule que le panneau
+    // d'affichage (Math.ceil du décompte), donc son et chiffre restent calés.
+    const digit = Math.ceil(gameState.countdown);
+    if (digit !== lastCountdownDigit && digit >= 1) {
+      lastCountdownDigit = digit;
+      engineAudio.countdownBeep(digit);
+    }
     // Réving sur place : la pédale enfoncée fait monter le régime (son + aiguille),
     // relâchée il retombe au ralenti. La voiture reste figée — pas de physique ici.
     const thr = input.readDrive().throttle;
@@ -585,7 +593,10 @@ function frameBody(now, dt) {
     if (input.wasPressed('KeyC')) car.flashHeadlights();
     // NOS (point 2): F fires one of two packs; steering near-locked while it
     // fires, so it's only safe on a straight. Player's call, no refusal.
-    if (gameState.state === State.PLAYING && input.wasPressed('KeyF') && car.nos.activate()) camera.shake(12); // idée 7 : l'injection NOS secoue le monde
+    if (gameState.state === State.PLAYING && input.wasPressed('KeyF') && car.nos.activate()) {
+      camera.shake(12); // idée 7 : l'injection NOS secoue le monde
+      engineAudio.nosWhoosh(); // idée 9 : whoosh de l'injection
+    }
     if (gameState.state === State.PLAYING) {
       // Idée 6 : respawn manuel — R en course (pendant PLAYING) : retour au
       // dernier checkpoint franchi, +3 s au chrono, popup de feedback. La clé est
@@ -619,6 +630,10 @@ function frameBody(now, dt) {
           Math.max(0.25, driveNow.throttle));
       }
       driftFX.update(car, sdt); // smoke + skid marks follow the slide (gelés pendant le hit-stop)
+      // Idée 9 : crissement de pneus — le glissement (car.slip) pilote le gain,
+      // la vitesse normalisée par la pointe le coupe à l'arrêt.
+      const topU = (car.vehicle.stats && car.vehicle.stats.topSpeed) || 1;
+      engineAudio.setSqueal(car.slip, Math.abs(car.speed) / topU);
       const hit = getHitObstacle(car, world.obstacles);
       const drink = hit ? { wet: 0, sunk: false } : waterContact(car, world);
       if (hit) {
@@ -663,7 +678,6 @@ function frameBody(now, dt) {
       // Idée 5 : enregistre la trajectoire du record personnel pendant la course.
       ghostRec.sample(sdt, car);
       // Idée 8 : particules de vitesse (streaks radiaux + poussière hors-piste).
-      const topU = (car.vehicle.stats && car.vehicle.stats.topSpeed) || 1;
       speedFX.update(Math.abs(car.speed) / topU, surface !== 'track', sdt, car.rearWheels());
 
       // Rear-end shove: my nose in contact with another racer's tail pushes

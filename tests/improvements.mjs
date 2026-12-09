@@ -2,7 +2,7 @@
 // headless : pas de navigateur, pas de canvas réel (mock Proxy pour l'aiguille).
 import { createWorld, pointAt } from '../src/world.js';
 import { GameState, State, MANUAL_RESPAWN_PENALTY } from '../src/gameState.js';
-import { Car } from '../src/car.js';
+import { Car, MAX_SLIP } from '../src/car.js';
 import { VEHICLES } from '../src/vehicles.js';
 import { Remotes } from '../src/remotes.js';
 import { nearMissHits, pickupsHit } from '../src/collision.js';
@@ -14,7 +14,7 @@ import { DriftScore, NEAR_MISS_POINTS, NOS_PER_SCORE, MAX_NOS_BONUS, COMBO_STEP,
 import { GhostRecorder, ghostPoseAt, GhostStore, SAMPLE_HZ } from '../src/ghost.js';
 import { drawDashboard, resetNeedles, debugNeedles, engineRpm } from '../src/speedometer.js';
 import { fadeAlpha, closestPointOnSegment } from '../src/utils.js';
-import { CountdownRevs, EngineAudio, REV_IDLE, REV_CEIL } from '../src/engineaudio.js';
+import { CountdownRevs, EngineAudio, REV_IDLE, REV_CEIL, squealGain, beepHz, SQUEAL_SLIP, SQUEAL_MIX } from '../src/engineaudio.js';
 import { Input, mapGamepad } from '../src/input.js';
 import { Pause } from '../src/pause.js';
 import { TitleMusic } from '../src/titlemusic.js';
@@ -694,6 +694,101 @@ console.log('\n-- idée 5 : meilleur temps par (circuit, voiture) --');
   car.x = wClassic.pickups[0].x;
   car.y = wClassic.pickups[0].y;
   ok(pickupsHit(wClassic.pickups, car).length === 1, 'voiture réelle : posée sur la canette → exactement 1 hit');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n-- idée 9 : audio adaptatif (crissement slip, whoosh NOS, bips décompte) --');
+{
+  // Voix pures : le gain de crissement est une fonction de (slip, speed01).
+  ok(squealGain(0, 1) === 0, 'squeal : droit → aucun crissement');
+  ok(squealGain(SQUEAL_SLIP - 0.01, 1) === 0, 'squeal : sous le seuil de slip → 0');
+  ok(squealGain(MAX_SLIP, 0) === 0, 'squeal : vitesse nulle → 0 même à plein slip');
+  const gMid = squealGain((SQUEAL_SLIP + MAX_SLIP) / 2, 1);
+  ok(gMid > 0 && gMid < 1, 'squeal : glissement partiel → gain intermédiaire');
+  ok(squealGain(MAX_SLIP, 1) === 1, 'squeal : plein slip à pleine vitesse → gain saturé');
+  ok(squealGain(-MAX_SLIP, 1) === squealGain(MAX_SLIP, 1), 'squeal : le sens du glissement ne compte pas');
+  ok(squealGain(SQUEAL_SLIP + 0.02, 1) < squealGain(SQUEAL_SLIP + 0.08, 1), 'squeal : plus de glissement → plus de crissement');
+  ok(squealGain(0.2, 0.1) === 0, 'squeal : sous 16 % de la pointe → coupe');
+
+  // Bips : les chiffres partagent le ton, le GO est plus aigu.
+  ok(beepHz(5) === beepHz(3) && beepHz(3) === beepHz(1), 'beep : tous les chiffres partagent le même ton');
+  ok(beepHz(0) > beepHz(3), 'beep : le GO est plus aigu que les chiffres');
+
+  // Headless : pas d'AudioContext → toutes les voix sont des no-op sans throwing.
+  const headless = new EngineAudio();
+  let headlessOk = true;
+  try {
+    headless.setSqueal(MAX_SLIP, 1);
+    headless.nosWhoosh();
+    headless.countdownBeep(3);
+    headless.countdownBeep(0);
+    headless.silence();
+  } catch { headlessOk = false; }
+  ok(headlessOk, 'headless : voix sans AudioContext → no-op sans throwing');
+
+  // Voix créées avec un AudioContext mocké : le crissement est une source en
+  // boucle dont le gain est piloté par setSqueal ; whoosh et bips créent des
+  // sources one-shot. Tout est connecté à la destination (bypass du master).
+  const nodes = { gains: [], oscs: [], srcs: [], filters: [] };
+  const dest = { kind: 'destination' };
+  const param = () => ({ value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {}, setTargetAtTime(v) { this.value = v; } });
+  const node = (kind) => {
+    const n = { kind, connect(t) { this.target = t; return t; }, start() { this.started = true; }, stop() {} };
+    if (kind === 'gain') { n.gain = param(); nodes.gains.push(n); }
+    if (kind === 'osc') { n.frequency = param(); nodes.oscs.push(n); }
+    if (kind === 'src') { nodes.srcs.push(n); }
+    if (kind === 'filter') { n.frequency = param(); n.Q = { value: 0 }; nodes.filters.push(n); }
+    return n;
+  };
+  class MockAudioContext {
+    constructor() { this.currentTime = 0; this.sampleRate = 44100; this.state = 'running'; this.destination = dest; }
+    resume() {}
+    createGain() { return node('gain'); }
+    createOscillator() { return node('osc'); }
+    createBufferSource() { return node('src'); }
+    createBiquadFilter() { return node('filter'); }
+    createBuffer(_ch, len) { return { getChannelData: () => new Float32Array(len) }; }
+    createDynamicsCompressor() { const n = node('gain'); n.threshold = { value: 0 }; n.ratio = { value: 0 }; n.knee = { value: 0 }; return n; }
+    decodeAudioData() { return Promise.reject(new Error('mock: pas de decode')); }
+  }
+  const savedAC = globalThis.AudioContext;
+  globalThis.AudioContext = MockAudioContext;
+  // Node ≥18 possède fetch : loadSample() ferait un fetch d'URL relative → échec.
+  // Stubbed to reject : la promesse est catchée par le module, unlock() reste
+  // propre et aucun réseau n'est touché en test.
+  const savedFetch = globalThis.fetch;
+  globalThis.fetch = () => Promise.reject(new Error('mock: pas de fetch en test'));
+  try {
+    const ea = new EngineAudio();
+    ea.unlock();
+    const squealSrc = nodes.srcs[0];
+    ok(!!squealSrc && squealSrc.loop === true && squealSrc.started === true, 'voix : le crissement est une source en boucle démarrée à unlock');
+    const squealFilter = nodes.filters[0];
+    const squealGainNode = squealFilter && squealFilter.target;
+    ok(!!squealGainNode && squealGainNode.kind === 'gain' && squealGainNode.target === dest, 'voix : crissement → destination (bypass du master moteur)');
+    ok(squealGainNode && squealGainNode.gain.value === 0, 'voix : crissement silencieux par défaut');
+    ea.setSqueal(MAX_SLIP, 1);
+    ok(squealGainNode.gain.value > 0, 'setSqueal : plein glissement → gain > 0');
+    ok(Math.abs(squealGainNode.gain.value - SQUEAL_MIX) < 1e-9, 'setSqueal : gain plafonné au mix');
+    ea.setSqueal(0, 1);
+    ok(squealGainNode.gain.value === 0, 'setSqueal : droit → retour au silence');
+    // Pause : le crissement bypasse le master → silence() doit le couper explicitement.
+    ea.setSqueal(MAX_SLIP, 1);
+    ea.silence();
+    ok(squealGainNode.gain.value === 0, 'silence : le crissement est éteint (il bypasse le master)');
+    // Whoosh + bips : sources one-shot dédiées, créées à la volée.
+    const srcsBefore = nodes.srcs.length;
+    ea.nosWhoosh();
+    ok(nodes.srcs.length === srcsBefore + 1, 'whoosh NOS : une source one-shot dédiée');
+    const oscsBefore = nodes.oscs.length;
+    ea.countdownBeep(3);
+    ea.countdownBeep(0);
+    ok(nodes.oscs.length === oscsBefore + 2, 'bips : un oscillateur par bip (chiffre + GO)');
+  } finally {
+    if (savedAC === undefined) delete globalThis.AudioContext;
+    else globalThis.AudioContext = savedAC;
+    globalThis.fetch = savedFetch;
+  }
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);

@@ -240,12 +240,37 @@ visuel), le NOS, ou le compte à rebours (juste le RPM moteur). Trois sons : cri
 piloté par `car.slip` (la variable existe, mémoire #336), un whoosh à `nos.activate()`, et des
 bips synchronisés sur les chiffres du compte à rebours.
 
-- [ ] Fichiers : `src/engineaudio.js` (tire squeal, nos whoosh, countdown bips), `src/main.js`
+- [x] Fichiers : `src/engineaudio.js` (tire squeal, nos whoosh, countdown bips), `src/main.js`
   (pilotage depuis `car.slip`, `nos.activate`, chiffres countdown).
-- [ ] Étapes : ajouter les voix audio ; module d'audio drift ; brancher slip → volume squeal ;
+- [x] Étapes : ajouter les voix audio ; module d'audio drift ; brancher slip → volume squeal ;
   événement NOS → whoosh ; digit countdown → bip.
-- [ ] Critère : slip élevé = crissement ; NOS = whoosh ; countdown = bips par digit.
-- [ ] Test : `tests/improvements.mjs` — section audio drift (voix créées, volumes pilotés).
+- [x] Critère : slip élevé = crissement ; NOS = whoosh ; countdown = bips par digit.
+- [x] Test : `tests/improvements.mjs` — section audio drift (voix créées, volumes pilotés).
+
+> **Livrée.** Trois couches par-dessus le moteur dans `src/engineaudio.js`. Surface pure
+d'abord : `squealGain(slip, speedFrac)` — seuil dur `SQUEAL_SLIP` (0.06 rad), au-dessus
+dose = `(ratio de glisse)^1.3 × vitesse`, coupée sous 16 % de la pointe (petite dose ≠ mur
+sonique) ; `beepHz(digit)` — 520 Hz pour 3-2-1, 1240 Hz pour le GO. `MAX_SLIP` importé de
+`car.js` (déjà exporté, aucun cycle). À l'unlock le crissement est la chaîne créée en
+PREMIER : bruit blanc en boucle (2 s) → bandpass → gain propre connecté DIRECTEMENT à la
+destination (bypass du master) : audible même moteur coupé ; le buffer est partagé avec le
+whoosh. `setSqueal(slip, speedFrac)` par frame : gain = dose × `SQUEAL_MIX` (0.22),
+fréquence du bandpass 700 + 900·v + 800·glisse — le pneu qui décroche change de voix.
+`nosWhoosh()` : one-shot bruit → passe-bas 2400→300 Hz, enveloppe 0.45 s, décalé de 60 ms
+pour ne pas écraser le craquement du relais. `countdownBeep(digit)` : oscillateur jetable
+(sine 0.12 s ; GO = square 0.3 s + pitch ×1.5), disconnect à `onended` — rien ne fuit.
+`silence()` coupe aussi le crissement (il vit hors du master). Toutes les méthodes : no-op
+sans device, jamais de crash. Câblage `src/main.js` : `lastCountdownDigit` — bip à chaque
+chiffre nouveau du décompte (`Math.ceil` identique au panneau d'affichage → son calé sur le
+chiffre), re-set à l'entrée de phase ; bip aigu au GO sur la transition vers racing (solo et
+MP) ; `nosWhoosh()` côté à côté du shake dans la branche `car.nos.activate()` ;
+`setSqueal(car.slip, |v|/topSpeed)` chaque frame après `driftFX.update` (`topU` hoisté, partagé
+avec les streaks). Tests : 20 vérifications vertes (dose de crissement — seuil, vitesse
+nulle, saturation, signe, monotonie, coupe ; bips — même ton/GO plus aigu ; headless no-op ;
+voix — source en boucle démarrée à unlock, → destination, silencieuse par défaut ;
+`setSqueal` — gain/plafond/droit ; `silence` éteint le crissement ; whoosh one-shot ; un
+oscillateur par bip) avec mock AudioContext + stub `fetch` (déterministe, aucun réseau)
++ suite complète `smoke: OK`.
 
 ## Idée 4 — Lobby MP : état de confirmation
 

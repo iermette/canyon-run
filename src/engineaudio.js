@@ -6,7 +6,15 @@
 // The AudioContext can only be created inside a user gesture (autoplay policy),
 // so main.js calls unlock() from introGesture(); every method is a safe no-op
 // when there is no audio device or we are running under Node (tests).
+//
+// Idée 9 (ressenti sonore) : trois couches ajoutées par-dessus le moteur —
+// screech de dérapage (bandpass sur bruit blanc, fréquence+pitch sur la dose de
+// glisse), whoosh de l'injection NOS, bips de décompte (3-2-1-GO). Le screech
+// contourne le master (sa propre gain) pour rester audible même moteur au
+// ralenti ; les bips contournent tout (osc court + envelope) et n'utilisent
+// aucun asset.
 import { playbackRate as clipPlaybackRate } from './engineSounds.js';
+import { MAX_SLIP } from './car.js';
 
 export const REV_IDLE = 800;   // dial idle — mirrors speedometer's RPM_IDLE
 export const REV_CEIL = 7900;  // rev ceiling while stationary (just under the 8000 pin)
@@ -36,6 +44,31 @@ export class CountdownRevs {
   }
 }
 
+// ---- idée 9 : crissement de pneus, whoosh NOS, bips de décompte ----
+// Dose de crissement pure (testable sans Web Audio) : sous SQUEAL_SLIP le pneu
+// ne crie pas (seuil dur), la dose monte en s^1.3 avec la glisse au-delà du
+// seuil et se module par la fraction de vitesse ; sous 16 % de la pointe on
+// coupe — à basse dose le crissement ne doit pas devenir un mur sonique.
+// squealGain() retourne 0..1 ; setSqueal() la multiplie par SQUEAL_MIX.
+export const SQUEAL_SLIP = 0.06;  // rad — seuil dur : en dessous, aucun crissement
+export const SQUEAL_MIX = 0.22;   // gain max du nœud de crissement (sous le moteur)
+const SQUEAL_CUT = 0.16;          // sous 16 % de la pointe → coupe
+const BEEP_BASE = 520;            // Hz des chiffres 3-2-1 — même ton pour tous
+const BEEP_GO = 1240;             // Hz du bip de GO — plus aigu, le départ explose
+const WHOOSH_GAIN = 1.1;          // pointe du whoosh NOS (enveloppe courte)
+
+export function squealGain(slip, speedFrac) {
+  const s = Math.max(0, Math.min(1, (Math.abs(slip) - SQUEAL_SLIP) / (MAX_SLIP - SQUEAL_SLIP)));
+  const v = Math.max(0, Math.min(1, speedFrac));
+  const dose = Math.pow(s, 1.3) * v;
+  return dose < SQUEAL_CUT ? 0 : dose;
+}
+
+// Bip de décompte : même ton pour tous les chiffres (3-2-1), plus aigu pour le GO.
+export function beepHz(digit) {
+  return digit <= 0 ? BEEP_GO : BEEP_BASE;
+}
+
 export class EngineAudio {
   constructor() {
     this.ctx = null;
@@ -49,6 +82,12 @@ export class EngineAudio {
     this.voiceGain = null;   // gain node for the voice layer
     this.synthBus = null;    // gain node gating ALL synthesis (osc + loop sample)
     this.volumeScale = 1;    // idée 2 (réglages) : multiplicateur de volume moteur
+    // idée 9 : screech (bruit blanc → bandpass → sa propre gain, bypass master),
+    // whoosh NOS (même chaîne, buffer différent), bips (osc + envelope courts).
+    this.squealSrc = null;
+    this.squealGain = null;
+    this.squealFilter = null;
+    this.noiseBuf = null;
   }
 
   // Must be called synchronously inside a user gesture (first key/click).
@@ -67,6 +106,32 @@ export class EngineAudio {
       }
       const ctx = new AC();
       this.ctx = ctx;
+
+      // Crissement de pneus : bruit blanc en boucle → bandpass → gain propre.
+      // Créé en PREMIER (chaîne indépendante du moteur) : le gain part de 0 et
+      // n'est piloté que par setSqueal() ; la chaîne court DIRECTEMENT vers
+      // ctx.destination (contournement du master) : le crissement doit rester
+      // audible même moteur coupé (ralenti, pause, fin de manche).
+      const squealSrc = ctx.createBufferSource();
+      const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 2), ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+      squealSrc.buffer = buf;
+      squealSrc.loop = true;
+      const squealFilter = ctx.createBiquadFilter();
+      squealFilter.type = 'bandpass';
+      squealFilter.frequency.value = 1400;
+      squealFilter.Q.value = 1.1;
+      const squealGain = ctx.createGain();
+      squealGain.gain.value = 0; // silencieux jusqu'au premier setSqueal
+      squealSrc.connect(squealFilter);
+      squealFilter.connect(squealGain);
+      squealGain.connect(ctx.destination);
+      squealSrc.start();
+      this.noiseBuf = buf;
+      this.squealSrc = squealSrc;
+      this.squealGain = squealGain;
+      this.squealFilter = squealFilter;
 
       const master = ctx.createGain();
       master.gain.value = 0; // silent until setRpm winds it up
@@ -97,6 +162,7 @@ export class EngineAudio {
       filter.connect(this.synthBus);
       this.synthBus.connect(comp); // la synthèse est gated par synthBus
       comp.connect(master).connect(ctx.destination);
+
       osc1.start(); osc2.start();
 
       this.master = master; this.filter = filter;
@@ -220,8 +286,86 @@ export class EngineAudio {
   }
 
   // Fade the engine out when leaving the race phases (garage/menu/scoreboard).
+  // Le screech est coupé ici aussi : il vit en dehors du master, sinon il
+  // survivrait au garage/pause/tableau.
   silence() {
     if (!this.ctx || this.dead) return;
     try { this.master.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08); } catch {}
+    try {
+      if (this.squealGain) this.squealGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+    } catch {}
+  }
+
+  // idée 9 : crissement de pneus. slip = dose de glisse (rad, saturée à MAX_SLIP
+  // par car.js), speedFrac = |v|/topSpeed. La fréquence du bandpass monte avec la
+  // vitesse ET la glisse (le pneu qui décroche change de voix), le gain =
+  // squealGain() × SQUEAL_MIX. Appelé chaque frame par main.js.
+  setSqueal(slip, speedFrac) {
+    if (!this.ctx || this.dead || !this.squealGain) return;
+    try {
+      const t = this.ctx.currentTime;
+      const v = Math.max(0, Math.min(1, speedFrac));
+      const slipRatio = Math.max(0, Math.min(1, (Math.abs(slip) - SQUEAL_SLIP) / (MAX_SLIP - SQUEAL_SLIP)));
+      const gain = squealGain(slip, v) * SQUEAL_MIX;
+      const freq = 700 + 900 * v + 800 * slipRatio;
+      this.squealGain.gain.setTargetAtTime(gain, t, 0.05);
+      this.squealFilter.frequency.setTargetAtTime(freq, t, 0.04);
+    } catch { /* device went away: le crissement se tait, jamais de crash */ }
+  }
+
+  // idée 9 : whoosh de l'injection NOS — rafale de bruit blanc filtrée passe-bas
+  // (~0.45 s), déclenchée par main.js sur activate(). Décalée de 60 ms pour ne
+  // pas écraser le craquement du relais.
+  nosWhoosh() {
+    if (!this.ctx || this.dead || !this.noiseBuf) return;
+    try {
+      const ctx = this.ctx;
+      const t = ctx.currentTime + 0.06;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(2400, t);
+      filter.frequency.exponentialRampToValueAtTime(300, t + 0.4);
+      filter.Q.value = 0.8;
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.exponentialRampToValueAtTime(WHOOSH_GAIN * 0.5, t + 0.05);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+      src.connect(filter);
+      filter.connect(env);
+      env.connect(ctx.destination);
+      src.start(t);
+      src.stop(t + 0.5);
+      src.onended = () => { try { src.disconnect(); filter.disconnect(); env.disconnect(); } catch {} };
+    } catch { /* pas de whoosh : la NOS reste audible via le moteur */ }
+  }
+
+  // idée 9 : bip de décompte. digit 3/2/1 = même blip court (beepHz), digit 0 =
+  // le GO, plus aigu et plus long. Oscillateur jetable (start/stop + onended →
+  // disconnect) : rien ne fuit.
+  countdownBeep(digit) {
+    if (!this.ctx || this.dead) return;
+    try {
+      const ctx = this.ctx;
+      const t = ctx.currentTime + 0.02;
+      const go = digit <= 0;
+      const freq = beepHz(digit);
+      const dur = go ? 0.3 : 0.12;
+      const osc = ctx.createOscillator();
+      osc.type = go ? 'square' : 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      if (go) osc.frequency.exponentialRampToValueAtTime(freq * 1.5, t + dur * 0.6);
+      const env = ctx.createGain();
+      const peak = go ? 0.5 : 0.32;
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.exponentialRampToValueAtTime(peak, t + 0.015);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(env);
+      env.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+      osc.onended = () => { try { osc.disconnect(); env.disconnect(); } catch {} };
+    } catch { /* bip manqué : le décompte reste visible */ }
   }
 }
