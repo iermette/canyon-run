@@ -16,7 +16,7 @@ import { Remotes } from './remotes.js';
 import { loadTextures } from './textures.js';
 import { drawDashboard, resetNeedles, engineRpm } from './speedometer.js';
 import { makeConfig } from './circuitgen.js';
-import { RecordsStore, circuitKey, fmtTime } from './records.js';
+import { RecordsStore, circuitKey, circuitLabel, fmtTime } from './records.js';
 import { TitleMusic } from './titlemusic.js';
 // ---- improvement backlog (update_amelioration.md) ---------------------------------
 import { DriftScore, NEAR_MISS_POINTS } from './driftscore.js';    // idées 1+2 : score style + near-miss
@@ -95,6 +95,11 @@ const soloRecords = new RecordsStore(typeof localStorage !== 'undefined' ? local
 let soloConfig = null;        // config of the circuit being raced (solo)
 let soloNewRecord = false;    // this race set a new record (finish-screen star)
 let soloRecordLogged = false; // one record per race (transition to FINISHED)
+let finishVehicleId = null;   // idée 5 : car raced at the last solo finish (per-vehicle best on the finish screen)
+// idée 5 : per-vehicle best time, read live by the garage preview panel
+// (last raced circuit — null config maps to the 'classic' key; solo only,
+// main.js blanks bestCircuit in mp where records live server-side).
+garage.bestFor = (id) => soloRecords.bestForVehicle(circuitKey(soloConfig), id);
 
 function tryConnect() { net.connect(playerName); }
 net.on('connect', () => { mode = 'mp'; wasMp = true; garage.mode = 'mp'; });
@@ -411,6 +416,7 @@ function dispatchCircuitAction(action) {
 function startRace() {
   soloNewRecord = false;
   soloRecordLogged = false;
+  finishVehicleId = null; // idée 5 : per-vehicle best resets with the finish state
   car.setVehicle(garage.selected);
   engineAudio.setVoice(soundFor(garage.selected)); // charge l'enregistrement d'échappement du véhicule
   car.resetNOS(); // fresh NOS packs each race (point 2)
@@ -691,6 +697,10 @@ function frameBody(now, dt) {
       soloRecordLogged = true;
       const rec = soloRecords.record(circuitKey(soloConfig), garage.name || 'Pilot', gameState.time);
       soloNewRecord = rec.isNew;
+      // idée 5 : per-vehicle record (circuit × car), additive — written under
+      // its own circuit::vehicle key, the circuit-only list above untouched.
+      finishVehicleId = garage.selected.id;
+      soloRecords.recordForVehicle(circuitKey(soloConfig), garage.selected.id, garage.name || 'Pilot', gameState.time);
       // Idée 1 : le score style se convertit en charges NOS pour la manche suivante.
       pendingNosBonus = driftScore.nosBonus();
       // Idée 5 : nouveau record perso → on garde la trajectoire du fantôme (solo).
@@ -755,6 +765,9 @@ function frameBody(now, dt) {
   camera.restore(ctx);     // back to screen space
 
   if (phase === 'garage') {
+    // idée 5 : garage shows the best time with the picked car on the last
+    // raced circuit (blank label hides the line in mp — server scoreboard).
+    garage.bestCircuit = mode === 'mp' ? '' : circuitLabel(soloConfig);
     garage.draw(ctx, w, h);
   } else if (phase === 'circuit') {
     circuitMenu.draw(ctx, w, h);
@@ -790,7 +803,9 @@ function frameBody(now, dt) {
     // Solo finish: the circuit's records (localStorage) with a new-record star.
     // In mp the equivalent lives on the shared scoreboard.
     if (mode !== 'mp' && gameState.state === State.FINISHED) {
-      drawSoloRecords(ctx, w, h, soloRecords.get(circuitKey(soloConfig)), soloNewRecord);
+      // idée 5 : + best time with the car raced this round (circuit × vehicle).
+      const vehBest = finishVehicleId ? soloRecords.bestForVehicle(circuitKey(soloConfig), finishVehicleId) : null;
+      drawSoloRecords(ctx, w, h, soloRecords.get(circuitKey(soloConfig)), soloNewRecord, vehBest);
     }
     touch.draw(ctx, w, h); // on-screen driving buttons: topmost layer of the race screen
     if (pause.on) drawPauseOverlay(ctx, w, h, now); // idée 1 : overlay de pause sur la scène gelée
@@ -1320,16 +1335,18 @@ function drawScoreboard(ctx, w, h, data, meId) {
 
 // Solo finish screen: the records for the circuit just raced (browser store),
 // best first, the new one starred. Sits under the FINISHED banner.
-function drawSoloRecords(ctx, w, h, recs, isNew) {
+function drawSoloRecords(ctx, w, h, recs, isNew, vehBest) {
   const baseY = h * 0.3 + 84;
   ctx.save();
   // Translucent backing panel so the list reads over whatever world is behind
-  // it (the finish screen draws on top of the live scene).
-  const nRows = Math.min(3, recs.length);
-  const lines = (isNew ? 1 : 0) + Math.max(1, nRows);
+  // it (the finish screen draws on top of the live scene). Height is measured
+  // per row actually drawn (idée 5 : + the per-vehicle best line).
+  const rows = Math.max(1, Math.min(3, recs.length)) * 20;
+  const starH = isNew ? 34 : 0;
+  const vehH = vehBest ? 28 : 0;
   const pw = Math.min(640, w - 40);
   ctx.fillStyle = 'rgba(8,10,14,0.72)';
-  ctx.fillRect(w / 2 - pw / 2, baseY - 30, pw, lines * 20 + 26);
+  ctx.fillRect(w / 2 - pw / 2, baseY - 30, pw, starH + rows + vehH + 26);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
   let y = baseY;
@@ -1354,6 +1371,11 @@ function drawSoloRecords(ctx, w, h, recs, isNew) {
       ctx.fillStyle = i === 0 ? '#ffd23e' : '#cfd6e6';
       ctx.fillText(`${i + 1}. ${fmtTime(r.time)} — ${r.name} · ${r.date}${star}`, w / 2, y + i * 20);
     }
+  }
+  if (vehBest) { // idée 5 : best time with this car on this circuit
+    ctx.font = '700 13px system-ui, sans-serif';
+    ctx.fillStyle = '#ffd23e';
+    ctx.fillText(`MEILLEUR TEMPS · CETTE VOITURE : ${fmtTime(vehBest.time)}`, w / 2, y + rows + 8);
   }
   ctx.restore();
 }

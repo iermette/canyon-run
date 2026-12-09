@@ -3,6 +3,7 @@ import { roundRectPath } from './utils.js';
 import { FAMILIES, FAMILY_NAMES, FAMILY_COLORS, pickFamilyIndex, Roulette } from './families.js';
 import { drawSpeedometer } from './speedometer.js';
 import { carSprite, loadCarSprite } from './carSprites.js';
+import { fmtTime } from './records.js';
 
 const BAR_KEYS = ['speed', 'accel', 'grip'];
 const BAR_LABELS = ['SPD', 'ACC', 'GRIP'];
@@ -86,6 +87,13 @@ export class Garage {
 
     this.thumbCache = new Map();
     this.reduceMotion = (typeof matchMedia === 'function') && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    // Idée 5 : per-vehicle best time, shown in the preview panel header.
+    // main.js wires both: bestFor(vehicleId) reads the solo store for the
+    // last raced circuit; bestCircuit is the human label ('' hides the line,
+    // e.g. in mp where records live on the server scoreboard).
+    this.bestFor = null;
+    this.bestCircuit = '';
 
     // Fairness roulette (point 1): before the picker, a wheel draws one of the
     // 5 speed families; only that family's cars are selectable. In multiplayer the
@@ -899,6 +907,19 @@ export class Garage {
     ctx.font = '700 12px system-ui, sans-serif';
     ctx.fillStyle = 'rgba(232,237,244,0.75)';
     ctx.fillText('APERÇU', x + pad, y + pad + 2);
+
+    // Idée 5 : best time with this car on the last raced circuit, right side
+    // of the header row (clipped to whatever width the panel gives us).
+    if (this.bestFor && this.bestCircuit) {
+      const best = this.bestFor(v.id);
+      if (best) {
+        ctx.textAlign = 'right';
+        ctx.font = '700 10px system-ui, sans-serif';
+        ctx.fillStyle = '#ffd23e';
+        ctx.fillText(clip(ctx, `MEILLEUR TEMPS · ${this.bestCircuit} : ${fmtTime(best.time)}`, w - 90), x + w - pad, y + pad + 2);
+        ctx.textAlign = 'left';
+      }
+    }
 
     // big car with a pop-in animation
     const cx = x + w / 2;

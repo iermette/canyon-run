@@ -20,6 +20,7 @@ import { Pause } from '../src/pause.js';
 import { TitleMusic } from '../src/titlemusic.js';
 import { SettingsStore, SettingsMenu, SETTINGS_ITEMS, SETTINGS_STEP } from '../src/settings.js';
 import { minimapBox, fitProjection, nextCheckpointS, arrowFor, drawMinimap } from '../src/minimap.js';
+import { RecordsStore, vehicleKey } from '../src/records.js';
 
 let fails = 0;
 function ok(cond, msg) {
@@ -592,6 +593,51 @@ console.log('\n-- vague 2 / idée 3 : minimap + flèche de retour --');
     drawMinimap(proxy, 1280, 720, { world, car: onPose, remotes: null, now: performance.now(), info: onInfo });
   } catch (_e) { threw = true; }
   ok(!threw, 'drawMinimap : peint sans jeter (ctx mock, avec/sans rivaux)');
+}
+
+console.log('\n-- idée 5 : meilleur temps par (circuit, voiture) --');
+{
+  // Store pur en mémoire (storage null) — même contrat que le navigateur.
+  const store = new RecordsStore(null);
+
+  // Isolation : même circuit, deux voitures → deux listes indépendantes.
+  store.recordForVehicle('Circuit A', 'ae86', 'Pilot', 40);
+  store.recordForVehicle('Circuit A', 'rx7', 'Pilot', 38);
+  ok(store.bestForVehicle('Circuit A', 'ae86').time === 40, 'par voiture : ae86 garde son temps (40s)');
+  ok(store.bestForVehicle('Circuit A', 'rx7').time === 38, 'par voiture : rx7 a sa propre liste (38s)');
+
+  // Remplace seulement si meilleur — même sémantique que le record circuit.
+  store.recordForVehicle('Circuit A', 'ae86', 'Pilot', 45);
+  ok(store.bestForVehicle('Circuit A', 'ae86').time === 40, 'par voiture : un pire temps ne remplace pas');
+  store.recordForVehicle('Circuit A', 'ae86', 'Pilot', 36);
+  ok(store.bestForVehicle('Circuit A', 'ae86').time === 36, 'par voiture : un meilleur temps remplace');
+
+  // Rétro-compat : les listes circuit-seul (ancien format) ne sont jamais touchées.
+  const before = store.get('Circuit A').length;
+  store.record('Circuit A', 'Pilot', 39); // record circuit-seul, clé distincte
+  store.recordForVehicle('Circuit A', 'ae86', 'Pilot', 37);
+  ok(store.get('Circuit A').length === before + 1, 'record circuit-seul : écrit dans SA liste (intacte par ailleurs)');
+  ok(store.bestForVehicle('Circuit A', 'ae86').time === 36, 'écriture par voiture : liste circuit-seul inchangée');
+
+  // Voiture/circuit sans temps → null (le garage n'affiche simplement rien).
+  ok(store.bestForVehicle('Circuit A', 'inconnue') === null, 'voiture sans temps : null');
+  ok(store.bestForVehicle('Circuit Z', 'ae86') === null, 'circuit sans temps : null');
+
+  // Forme de clé : circuit::voiture — aucune collision avec les clés circuit.
+  ok(vehicleKey('Circuit A', 'ae86') === 'Circuit A::ae86', 'clé = circuit::voiture');
+
+  // Persistance : un temps par voiture survit au rebuild du store.
+  const mem = new Map();
+  const fake = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k),
+  };
+  const s1 = new RecordsStore(fake);
+  s1.recordForVehicle('Circuit B', 'ae86', 'Pilot', 30);
+  const s2 = new RecordsStore(fake);
+  const back = s2.bestForVehicle('Circuit B', 'ae86');
+  ok(back !== null && back.time === 30, 'persistance : le temps par voiture survit au rebuild du store');
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);

@@ -178,13 +178,28 @@ vers le prochain checkpoint (`CHECKPOINT_GAP` existe).
 circuit+voiture et l'afficher au garage (« meilleur temps avec cette voiture sur ce circuit »)
 et à la ligne d'arrivée : vrai critère de choix de voiture au-delà des barres de stats.
 
-- [ ] Fichiers : `src/records.js` (clé `circuitKey + vehicleId`), `src/garage.js` (affichage),
+- [x] Fichiers : `src/records.js` (clé `circuitKey + vehicleId`), `src/garage.js` (affichage),
   `src/main.js` (ligne d'arrivée + sauvegarde).
-- [ ] Étapes : étendre le schéma de stockage (rétro-compat avec l'ancienne clé circuit-seule) ;
+- [x] Étapes : étendre le schéma de stockage (rétro-compat avec l'ancienne clé circuit-seule) ;
   sauvegarder le temps à l'arrivée avec la voiture ; afficher au garage + finish.
-- [ ] Critère : un temps enregistré par (circuit, voiture) ; affiché au garage pour la voiture
+- [x] Critère : un temps enregistré par (circuit, voiture) ; affiché au garage pour la voiture
   sélectionnée ; ancien record circuit-seul conservé/migré.
-- [ ] Test : `tests/improvements.mjs` — section records par voiture.
+- [x] Test : `tests/improvements.mjs` — section records par voiture.
+
+> **Livrée.** Clé additive `vehicleKey(circuit, vehicleId)` = `circuit::voiture` dans le même
+> `RecordsStore` (aucune collision avec les clés circuit-seules) : `recordForVehicle` réutilise
+> `record()` (même sémantique — remplace seulement si meilleur, nom ≤ 16, caps),
+> `bestForVehicle` renvoie l'entrée ou `null`. Rétro-compat par additivité : les listes
+> circuit-seul (ancien format) restent intactes, aucune migration nécessaire ; `MAX_CIRCUITS`
+> compte désormais toutes les clés. Câblage `main.js` : à l'arrivée solo,
+> `finishVehicleId = garage.selected.id` + écriture `recordForVehicle(circuitKey(soloConfig), …)` ;
+> `garage.bestFor` lit le meilleur temps de la voiture sélectionnée sur le dernier circuit couru
+> (`circuitKey(null)` → `'classic'`, label `circuitLabel` → « Circuit classique »), vidé en MP
+> (records côté serveur) ; écran d'arrivée : `drawSoloRecords` gagne un paramètre `vehBest` —
+> ligne ambre « MEILLEUR TEMPS · CETTE VOITURE » et panneau recalé à la hauteur réellement
+> dessinée (star/rows/vehBest). Tests : 9 vérifications vertes (isolation par voiture,
+> remplacement conditionnel, listes circuit-seul intactes, `null` sans temps, forme de clé,
+> persistance au rebuild du store) + suite complète `smoke: OK`.
 
 ## Idée 7 — Canettes NOS sur la piste
 

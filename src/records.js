@@ -5,7 +5,9 @@
 //
 // A record is keyed by the FULL circuit config (seed + length + biome chain +
 // density + difficulty): two configs that differ in any knob are different
-// circuits with separate record lists. Every entry keeps the pilot's name,
+// circuits with separate record lists. Per-vehicle records (idée 5) add a
+// second key shape: `circuit::vehicleId` — same circuit, different car, its
+// own list. The two shapes never collide; old keys keep working untouched. Every entry keeps the pilot's name,
 // their best time (seconds) and the date it was set (YYYY-MM-DD).
 import { BIOME_SHORT } from './circuitgen.js';
 
@@ -13,6 +15,13 @@ import { BIOME_SHORT } from './circuitgen.js';
 export function circuitKey(config) {
   if (!config) return 'classic';
   return [config.seed >>> 0, config.length, (config.biomes || []).join('+'), config.density, config.difficulty].join(':');
+}
+
+// Per-vehicle record key (idée 5): the circuit-only key and the
+// circuit::vehicle key are separate lists — writing one never touches the
+// other, so legacy circuit-only records need no migration.
+export function vehicleKey(circuit, vehicleId) {
+  return `${circuit}::${vehicleId}`;
 }
 
 // Human label for the circuit menu / scoreboard header.
@@ -32,7 +41,7 @@ export function dateStr(d = new Date()) { return d.toISOString().slice(0, 10); }
 // Entry: { name, time (s), date (YYYY-MM-DD) }. Names match case-insensitively
 // (one record per pilot per circuit; a better time replaces the old one).
 const MAX_PER_CIRCUIT = 32; // pilots kept per circuit (worst time evicted)
-const MAX_CIRCUITS = 500;   // circuits kept total (oldest evicted)
+const MAX_CIRCUITS = 500;   // stored keys total (circuit-only and circuit::vehicle, oldest evicted)
 
 export class RecordsStore {
   // `storage` is anything with getItem/setItem (the browser's localStorage);
@@ -96,5 +105,19 @@ export class RecordsStore {
     }
     this._save();
     return { isNew, entries: this.get(circuit) };
+  }
+
+  // Per-vehicle record (idée 5): best time with this car on this circuit.
+  // Same replace-only-if-better semantics as record(); the pilot bookkeeping
+  // is kept for symmetry (solo: one pilot per browser store anyway).
+  recordForVehicle(circuit, vehicleId, name, time) {
+    return this.record(vehicleKey(circuit, vehicleId), name, time);
+  }
+
+  // Best entry for (circuit, vehicle), or null when no time was ever set —
+  // callers (garage, finish screen) simply show nothing in that case.
+  bestForVehicle(circuit, vehicleId) {
+    const list = this.get(vehicleKey(circuit, vehicleId));
+    return list.length > 0 ? list[0] : null;
   }
 }
