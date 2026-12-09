@@ -275,16 +275,33 @@ et se dé-empilent proprement (le piège « menu flow as booleans breaks on the 
 
 **But** : revenir aux réglages par défaut en un item, et entendre ce qu'on règle.
 
-- [ ] Fichiers : `src/settings.js` (5e item « Réinitialiser »), `src/main.js` (validation :
+- [x] Fichiers : `src/settings.js` (5e item « Réinitialiser »), `src/main.js` (validation :
   reset + échantillon), `src/engineaudio.js` (helper court si nécessaire),
   `tests/improvements.mjs`.
-- [ ] Étapes : item « Réinitialiser les réglages » (Entrée → écrit `SETTINGS_DEFAULTS`, toast
+- [x] Étapes : item « Réinitialiser les réglages » (Entrée → écrit `SETTINGS_DEFAULTS`, toast
   si M10 déjà livré) ; sur un item volume, valider (Entrée sans ←→) joue un échantillon
   ~1 s (moteur ou musique selon l'item) via le chemin audio existant ; ←→ restent le réglage.
-- [ ] Critère : reset → exactly `SETTINGS_DEFAULTS` + persistance ; l'échantillon ne coupe pas
+- [x] Critère : reset → exactly `SETTINGS_DEFAULTS` + persistance ; l'échantillon ne coupe pas
   la musique en cours (mixer existant) ; volumes appliqués immédiatement comme aujourd'hui.
-- [ ] Test : `tests/improvements.mjs` — section options (reset → défauts exacts, validation
+- [x] Test : `tests/improvements.mjs` — section options (reset → défauts exacts, validation
   volume → sample joué via faux audio, menu 5 items navigable).
+
+> **Livrée.** `src/settings.js` : 5e item « Réinitialiser » (`action:'reset'`, `rows()` masque
+> son `%`), `resetValues()` réécrit `SETTINGS_DEFAULTS` en mémoire ET en persistance, et
+> `update()` devient contextuel — `reset` sur l'item reset, `sample` sur un item volume, `back`
+> sinon (Échap inchangé) ; routage pur `playItemSample(item, {engine, music})` (engineVolume →
+> engine, titleVolume → music, `false` sinon). Audio : `TitleMusic.playSample()` prélève le
+> thème sur un élément `Audio` dédié (la musique en cours n'est jamais coupée),
+> `EngineAudio.playSample()` synthétise un bref régime hors master, no-op si `dead`. Câblage
+> `src/main.js` : reset → `resetValues()` + `applySettings()` en live + toast
+> `settingsResetToastText()` (« réglages réinitialisés », M10 livré) ; sample →
+> `playItemSample`. Écart assumé : le reset applique les volumes immédiatement (`applySettings()`
+> en live), sans attendre la fermeture du menu. Tests : `tests/improvements.mjs` — section M9,
+> 23 assertions (reset → défauts exacts + persistance, toast, Entrée contextuelle, routage
+> d'échantillon, `playSample()` headless des deux modules) ; 3 régressions du bloc réglages
+> corrigées (wrap sur `reset` l.414, Entrée volume → `sample` l.428, `move(-7)` modulo 5 items
+> l.1222) + commentaire « mod 4 items » périmé. Isolé vert puis `npm test` complet vert
+> (`EXIT=0`, `smoke: OK`).
 
 ## M10 — Toasts screen-space
 

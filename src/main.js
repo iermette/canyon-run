@@ -26,12 +26,12 @@ import { GhostRecorder, ghostPoseAt, GhostStore } from './ghost.js';  // idée 5
 import { SpeedFX } from './speedfx.js';                               // idée 8 : particules de vitesse
 import { fadeAlpha } from './utils.js';                                // idée 10 : fondu de transition
 import { Pause, PauseMenu } from './pause.js';                                     // idée 1 : pause (Échap/P) — machine à états testable
-import { SettingsStore, SettingsMenu } from './settings.js';           // idée 2 : réglages — volumes, shake, flash (persistance localStorage)
+import { SettingsStore, SettingsMenu, playItemSample } from './settings.js';           // idée 2 : réglages — volumes, shake, flash (persistance localStorage)
 import { FavoritesStore } from './favorites.js';                       // M4 : favoris du garage (étoiles, persistés localStorage)
 import { EngineAudio, CountdownRevs } from './engineaudio.js';           // bruit moteur calé sur le régime + réving sur place
 import { soundFor } from './engineSounds.js';                           // mapping véhicule → enregistrement d'échappement
 import { drawMinimap } from './minimap.js';                              // idée 3 : minimap + flèche de retour (coin haut droit)
-import { ToastQueue, recordToastText, garageRandomToastText, garageFavToastText, circuitRandomToastText, mpLeftToastText } from './toasts.js'; // M10 : toasts screen-space (feedback transitoire des actions de menu)
+import { ToastQueue, recordToastText, garageRandomToastText, garageFavToastText, circuitRandomToastText, mpLeftToastText, settingsResetToastText } from './toasts.js'; // M10 : toasts screen-space (feedback transitoire des actions de menu)
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -554,9 +554,14 @@ function frameBody(now, dt) {
   pause.guard(phase); // anti-fuite : la pause ne survit pas hors de 'racing'
   const escP = input.wasPressed('Escape') || input.wasPressed('KeyP');
   if (settingsOpen) {
-    // Idée 2 : le menu réglages a la main — il consomme la navigation lui-même ;
-    // Échap (ou ENTRÉE sur RETOUR) ferme le modal. La pause, si elle était là, reste.
-    if (settingsMenu.update(input) === 'back') { settingsOpen = false; applySettings(); }
+    // Idée 2 : le menu réglages a la main — il consomme la navigation lui-même.
+    // M9 : ENTRÉE est contextuelle — RESET aux défauts (appliqué en live + toast),
+    // ÉCHANTILLON de test du volume focalisé, ou fermeture (item RETOUR / sans action).
+    // Échap/P ferment aussi. La pause, si elle était là, reste.
+    const settingsAct = settingsMenu.update(input);
+    if (settingsAct === 'back') { settingsOpen = false; applySettings(); }
+    else if (settingsAct === 'reset') { settings.resetValues(); applySettings(); toasts.push(settingsResetToastText()); }
+    else if (settingsAct === 'sample') playItemSample(settingsMenu.item, { engine: engineAudio, music: titleMusic });
   } else if (pause.on) {
     // M1 : menu pause navigable — le curseur pilote la reprise/options/quitter ;
     // Échap/P restent la reprise directe, G/O restent des raccourcis.

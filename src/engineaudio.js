@@ -285,6 +285,35 @@ export class EngineAudio {
     this.volumeScale = Math.max(0, Math.min(100, Number(pct) || 0)) / 100;
   }
 
+  // M9 : échantillon de test moteur (~1 s) — un bref « régime » synthétisé (rampe
+  // de montée puis de descente) audible au volume réglé (volumeScale). Routeé hors
+  // master (qui est à 0 en menu) via sa propre gain, comme le screech. Mort ou
+  // sans contexte : no-op sûr (jamais de crash, headless inclus).
+  playSample() {
+    if (this.dead || !this.ctx) return;
+    try {
+      const ctx = this.ctx;
+      const t = ctx.currentTime;
+      const dur = 1.0;
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      const f0 = Math.max(40, REV_IDLE * ENGINE_PITCH / 30); // fréquence de ralenti
+      osc.frequency.setValueAtTime(f0, t);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 4, t + dur * 0.5); // monte
+      osc.frequency.exponentialRampToValueAtTime(f0, t + dur);           // redescend
+      const gain = ctx.createGain();
+      const peak = Math.max(0.0001, 0.25 * this.volumeScale); // au volume réglé
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(peak, t + 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination); // hors master (à 0 en menu), comme le screech
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+      osc.onended = () => { try { osc.disconnect(); gain.disconnect(); } catch {} };
+    } catch { /* échantillon manqué : jamais de crash */ }
+  }
+
   // Fade the engine out when leaving the race phases (garage/menu/scoreboard).
   // Le screech est coupé ici aussi : il vit en dehors du master, sinon il
   // survivrait au garage/pause/tableau.

@@ -113,3 +113,8 @@ export function circuitRandomToastText(config) {
 export function mpLeftToastText(name) {
   return name ? `${name} a quitté la partie` : null;
 }
+
+// M9 : reset des réglages aux défauts (item « Réinitialiser » du menu options).
+export function settingsResetToastText() {
+  return 'réglages réinitialisés';
+}

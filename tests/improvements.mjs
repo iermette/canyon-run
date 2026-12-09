@@ -18,14 +18,14 @@ import { CountdownRevs, EngineAudio, REV_IDLE, REV_CEIL, squealGain, beepHz, SQU
 import { Input, mapGamepad } from '../src/input.js';
 import { Pause, PauseMenu } from '../src/pause.js';
 import { TitleMusic } from '../src/titlemusic.js';
-import { SettingsStore, SettingsMenu, SETTINGS_ITEMS, SETTINGS_STEP } from '../src/settings.js';
+import { SettingsStore, SettingsMenu, SETTINGS_ITEMS, SETTINGS_STEP, SETTINGS_DEFAULTS, SETTINGS_KEY, playItemSample } from '../src/settings.js';
 import { minimapBox, fitProjection, nextCheckpointS, arrowFor, drawMinimap } from '../src/minimap.js';
 import { RecordsStore, vehicleKey, fmtDelta, starRow, circuitLabel } from '../src/records.js';
 import { Garage, chipVehicleShort } from '../src/garage.js';
 import { CircuitMenu } from '../src/circuitmenu.js';
 import { shouldRepeat, RepeatTracker, holdSteps } from '../src/repeat.js';
 import { FavoritesStore, FAVORITES_KEY } from '../src/favorites.js';
-import { ToastQueue, recordToastText, garageRandomToastText, garageFavToastText, circuitRandomToastText, mpLeftToastText } from '../src/toasts.js';
+import { ToastQueue, recordToastText, garageRandomToastText, garageFavToastText, circuitRandomToastText, mpLeftToastText, settingsResetToastText } from '../src/toasts.js';
 
 let fails = 0;
 function ok(cond, msg) {
@@ -411,7 +411,7 @@ console.log('\n-- vague 2 / idée 2 : réglages (volumes, shake, flash) --');
   menu.move(1); menu.move(1);
   ok(menu.item.key === 'shakeScale', 'move vers le bas');
   menu.move(-1); menu.move(-1); menu.move(-1);
-  ok(menu.item.key === 'flashScale', 'move vers le haut enveloppe vers le dernier');
+  ok(menu.item.key === 'reset', 'move vers le haut enveloppe vers le dernier item (reset)');
   const rows = menu.rows();
   ok(rows.length === SETTINGS_ITEMS.length && rows[0].label === 'Volume musique' && rows[0].value === '100%',
     'rows() : labels + valeurs formatées en %');
@@ -425,7 +425,7 @@ console.log('\n-- vague 2 / idée 2 : réglages (volumes, shake, flash) --');
   menu.update(fake(['ArrowLeft']));
   ok(s5.get('engineVolume') === 50, 'ArrowLeft → −1 pas');
   ok(menu.update(fake(['Escape'])) === 'back', 'Escape → back');
-  ok(menu.update(fake(['Enter'])) === 'back', 'Enter (A manette) → back');
+  ok(menu.update(fake(['Enter'])) === 'sample', 'Enter sur un item volume → sample (échantillon, M9)');
   const inert = new SettingsMenu();
   inert.update(fake(['ArrowRight']));
   ok(inert.value() === null, 'menu sans store → value() null, pas de crash');
@@ -1210,7 +1210,7 @@ console.log('\n-- M2 : auto-répétition « maintien » (garage, circuit, settin
   for (let i = 0; i < HOLD.length; i++) cm2.update(holdInp('ArrowRight', i === 0), HOLD[i]);
   ok(cm2.config.seed === v0 + 7 * 7919, 'circuitmenu : maintien → 1 s → 7 ajusts de seed (+7·7919)');
 
-  // Settings — curseur : tenir ↓ déplace le curseur de 7 pas (mod 4 items).
+  // Settings — curseur : tenir ↓ déplace le curseur de 7 pas (mod 5 items).
   const st = new SettingsMenu(new SettingsStore(null));
   const stStart = st.cursor;
   for (let i = 0; i < HOLD.length; i++) st.update(holdInp('ArrowDown', i === 0), HOLD[i]);
@@ -1219,12 +1219,88 @@ console.log('\n-- M2 : auto-répétition « maintien » (garage, circuit, settin
   // Settings — move() robuste : un grand dy négatif ne produit pas de modulo négatif.
   const st2 = new SettingsMenu(new SettingsStore(null));
   st2.move(-7);
-  ok(st2.cursor === 1, 'settings : move(-7) depuis 0 → 1 (modulo normalisé)');
+  ok(st2.cursor === 3, 'settings : move(-7) depuis 0 → 3 (modulo 5 items, jamais négatif)');
 
   // Settings — valeur : tenir ← règle titleVolume (défaut 100) de 7 pas de 10 → 30.
   const st3 = new SettingsMenu(new SettingsStore(null));
   for (let i = 0; i < HOLD.length; i++) st3.update(holdInp('ArrowLeft', i === 0), HOLD[i]);
   ok(st3.store.get('titleVolume') === 30, 'settings : maintien ← 1 s → 7 pas de 10 → titleVolume 30');
+}
+
+console.log('\n-- M9 : menu options — reset aux défauts, échantillon, Entrée contextuelle --');
+{
+  // Fake localStorage + input factice (mêmes motifs que les blocs précédents).
+  const fakeStorage = () => {
+    const m = new Map();
+    return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) };
+  };
+  const fake = (codes) => ({ wasPressed: (c) => codes.includes(c) });
+
+  // 5e item : « Réinitialiser » est une action, pas un réglage %.
+  ok(SETTINGS_ITEMS.length === 5, 'M9 : le menu options a 5 items');
+  const resetItem = SETTINGS_ITEMS[SETTINGS_ITEMS.length - 1];
+  ok(resetItem.key === 'reset' && resetItem.action === 'reset', 'M9 : dernier item = reset (action)');
+  ok(new SettingsStore(null).key === SETTINGS_KEY, 'M9 : le store persiste sous SETTINGS_KEY');
+
+  // rows() masque la valeur du reset (pas de %), les réglages gardent leur %.
+  const mRows = new SettingsMenu(new SettingsStore(null)).rows();
+  ok(mRows.length === 5, 'M9 : rows() a une ligne par item');
+  ok(mRows[4].value === '', "M9 : rows() — le reset n'affiche pas de valeur %");
+  ok(mRows[0].value === '100%', 'M9 : rows() — un réglage garde sa valeur %');
+
+  // resetValues() : réécrit les défauts EN MÉMOIRE ET EN PERSISTANCE.
+  const st = fakeStorage();
+  const store = new SettingsStore(st);
+  store.set('titleVolume', 20); store.set('engineVolume', 30);
+  store.set('shakeScale', 40); store.set('flashScale', 50);
+  ok(store.get('titleVolume') === 20, 'M9 : valeurs modifiées avant reset');
+  store.resetValues();
+  ok(store.get('titleVolume') === SETTINGS_DEFAULTS.titleVolume
+    && store.get('engineVolume') === SETTINGS_DEFAULTS.engineVolume
+    && store.get('shakeScale') === SETTINGS_DEFAULTS.shakeScale
+    && store.get('flashScale') === SETTINGS_DEFAULTS.flashScale, 'M9 : resetValues → défauts en mémoire');
+  const reloaded = new SettingsStore(st); // un nouveau store relit la persistance
+  ok(reloaded.get('titleVolume') === 100 && reloaded.get('flashScale') === 100,
+    'M9 : resetValues écrit aussi la persistance');
+
+  // Toast de reset.
+  ok(settingsResetToastText() === 'réglages réinitialisés', 'M9 : texte du toast de reset');
+
+  // Entrée contextuelle : reset / sample / back selon l'item sous le curseur.
+  const menu = new SettingsMenu(new SettingsStore(null));
+  menu.cursor = 4; // « Réinitialiser »
+  ok(menu.update(fake(['Enter'])) === 'reset', 'M9 : Entrée sur « Réinitialiser » → reset');
+  menu.cursor = 0; // titleVolume
+  ok(menu.update(fake(['Enter'])) === 'sample', 'M9 : Entrée sur un volume musique → sample');
+  menu.cursor = 1; // engineVolume
+  ok(menu.update(fake(['Enter'])) === 'sample', 'M9 : Entrée sur un volume moteur → sample');
+  menu.cursor = 2; // shakeScale : réglage sans échantillon dédié
+  ok(menu.update(fake(['Enter'])) === 'back', 'M9 : Entrée sur un item sans action → back');
+  ok(menu.update(fake(['Escape'])) === 'back', 'M9 : Échap → back (inchangé)');
+
+  // Routage pur de l'échantillon : playItemSample → bon canal, false sinon.
+  const calls = { engine: 0, music: 0 };
+  const bundle = { engine: { playSample: () => { calls.engine++; } }, music: { playSample: () => { calls.music++; } } };
+  ok(playItemSample(SETTINGS_ITEMS[1], bundle) === true && calls.engine === 1,
+    'M9 : playItemSample(engineVolume) → engine.playSample');
+  ok(playItemSample(SETTINGS_ITEMS[0], bundle) === true && calls.music === 1,
+    'M9 : playItemSample(titleVolume) → music.playSample');
+  ok(playItemSample(SETTINGS_ITEMS[2], bundle) === false, 'M9 : playItemSample(shake) → false');
+  ok(playItemSample(SETTINGS_ITEMS[3], bundle) === false, 'M9 : playItemSample(flash) → false');
+  ok(playItemSample(SETTINGS_ITEMS[4], bundle) === false, 'M9 : playItemSample(reset) → false');
+  ok(playItemSample(SETTINGS_ITEMS[1], { engine: null }) === false,
+    'M9 : playItemSample sans canal engine → false');
+
+  // Modules audio headless-safe : playSample() ne crashe jamais sans API audio.
+  const ea = new EngineAudio(); // headless : mort / sans contexte
+  let threw = false;
+  try { ea.playSample(); } catch { threw = true; }
+  ok(!threw, 'M9 : EngineAudio.playSample() headless → no-op sûr');
+  const tm = Object.create(TitleMusic.prototype);
+  tm.audio = { currentSrc: '', src: '' }; tm.volume = 1; tm._sampleTimer = null;
+  threw = false;
+  try { tm.playSample(); } catch { threw = true; }
+  ok(!threw, 'M9 : TitleMusic.playSample() sans thème → no-op sûr');
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);
