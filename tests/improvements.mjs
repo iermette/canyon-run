@@ -19,6 +19,7 @@ import { Input, mapGamepad } from '../src/input.js';
 import { Pause } from '../src/pause.js';
 import { TitleMusic } from '../src/titlemusic.js';
 import { SettingsStore, SettingsMenu, SETTINGS_ITEMS, SETTINGS_STEP } from '../src/settings.js';
+import { minimapBox, fitProjection, nextCheckpointS, arrowFor, drawMinimap } from '../src/minimap.js';
 
 let fails = 0;
 function ok(cond, msg) {
@@ -513,6 +514,84 @@ console.log('\n-- vague 2 / idée 6 : respawn manuel (+3 s) --');
   gsFirst.car.y = pStart.y;
   const pF = gsFirst.manualRespawn(world);
   ok(!!pF && pF.x === pStart.x && pF.y === pStart.y, 'avant le premier checkpoint : retour au point de spawn');
+}
+
+console.log('\n-- vague 2 / idée 3 : minimap + flèche de retour --');
+{
+  // Boîte du panneau : carrée, coin haut droit, bornée par la fraction de l'écran.
+  const box = minimapBox(1280, 720);
+  ok(box.size === 170 && box.x === 1280 - 170 - 12 && box.y === 12,
+    'boîte : coin haut droit, taille plafonnée à 170');
+  const small = minimapBox(400, 300);
+  ok(small.size < 170 && small.x >= 0 && small.y >= 0,
+    'petit écran : boîte bornée (fraction de l\'écran), jamais hors écran');
+
+  // Projection depuis le vrai centreline (seed 0) : tout tient dans le panneau.
+  const proj = fitProjection(world.cl.pts, box);
+  ok(proj.scale > 0, 'projection : échelle positive');
+  let inside = true;
+  for (const p of world.cl.pts) {
+    const q = proj.project(p.x, p.y);
+    if (q.x < box.x - 0.01 || q.x > box.x + box.size + 0.01 ||
+        q.y < box.y - 0.01 || q.y > box.y + box.size + 0.01) inside = false;
+  }
+  ok(inside, 'projection : tous les points du centreline dans le panneau');
+  // Échelle uniforme : x et y au même rapport (la forme n'est pas déformée).
+  const dx = proj.project(100, 0).x - proj.project(0, 0).x;
+  const dy = proj.project(0, 300).y - proj.project(0, 0).y;
+  ok(Math.abs(dx / 100 - dy / 300) < 1e-9, 'projection : échelle uniforme (x = y)');
+  // Détermination : la même entrée donne la même sortie.
+  const proj2 = fitProjection(world.cl.pts, box);
+  ok(proj.project(123, 456).x === proj2.project(123, 456).x &&
+     proj.project(123, 456).y === proj2.project(123, 456).y, 'projection : déterministe');
+
+  // Prochain checkpoint : avant le premier → cps[0] ; entre → le suivant ;
+  // debout sur un cp → strictement le suivant ; après le dernier → boucle.
+  const cps = world.checkpoints;
+  ok(nextCheckpointS(cps, 30) === cps[0], 'avant le premier checkpoint : cible = cps[0]');
+  ok(nextCheckpointS(cps, (cps[0] + cps[1]) / 2) === cps[1], 'entre cps[0] et cps[1] : cible = cps[1]');
+  ok(nextCheckpointS(cps, cps[0]) === cps[1], 'debout sur un checkpoint : strictement devant → le suivant');
+  ok(nextCheckpointS(cps, cps[cps.length - 1] + 500) === cps[0], 'après le dernier : la piste boucle → cps[0]');
+  ok(nextCheckpointS([], 100) === null, 'liste vide : null');
+
+  // Flèche : hors piste uniquement, de la voiture vers la pose du prochain cp.
+  const onS = cps[0] + 100;
+  const onPose = pointAt(world.cl, onS);
+  const onInfo = world.trackInfoAt(onPose.x, onPose.y);
+  ok(arrowFor(world, { x: onPose.x, y: onPose.y }, onInfo) === null, 'dans la piste : pas de flèche');
+  const offPose = pointAt(world.cl, (cps[0] + cps[1]) / 2);
+  const offCar = { x: offPose.x + 5000, y: offPose.y + 5000 }; // hors piste garantie
+  const offInfo = world.trackInfoAt(offCar.x, offCar.y);
+  const arrow = arrowFor(world, offCar, offInfo);
+  ok(!!arrow, 'hors piste : flèche présente');
+  // La cible est le cp calculé depuis le s réel de la voiture (pas supposé
+  // géométriquement) : strictement devant, ou boucle en fin de piste.
+  const cpS = nextCheckpointS(cps, offInfo.s);
+  const expect = pointAt(world.cl, cpS);
+  ok(!!arrow && arrow.to.x === expect.x && arrow.to.y === expect.y,
+    'flèche : cible = pose du prochain checkpoint devant la voiture');
+  ok(!!cpS && (cpS > offInfo.s + 1e-9 || cpS === cps[0]),
+    'flèche : cible strictement devant (ou boucle en fin de piste)');
+  ok(!!arrow && arrow.from.x === offCar.x && arrow.from.y === offCar.y, 'flèche : part de la voiture');
+  ok(arrowFor({ cl: world.cl, checkpoints: [] }, offCar, offInfo) === null,
+    'monde sans checkpoints : pas de flèche');
+
+  // Peinture : ne jette pas avec un ctx mock (motif aiguille), avec et sans rivaux.
+  const fn = function () { return proxy; };
+  const proxy = new Proxy(fn, {
+    get(_t, key) { if (key === Symbol.toPrimitive) return () => 0; return fn; },
+    set() { return true; },
+    apply() { return proxy; },
+  });
+  const fakeRemotes = new Remotes();
+  fakeRemotes.setMeta('p2', { name: 'P2', color: '#ff0000', vehicleId: 'ae86' });
+  fakeRemotes.update('p2', { x: offPose.x, y: offPose.y, a: 0, s: 1500 });
+  let threw = false;
+  try {
+    drawMinimap(proxy, 1280, 720, { world, car: offCar, remotes: fakeRemotes, now: performance.now(), info: offInfo });
+    drawMinimap(proxy, 1280, 720, { world, car: onPose, remotes: null, now: performance.now(), info: onInfo });
+  } catch (_e) { threw = true; }
+  ok(!threw, 'drawMinimap : peint sans jeter (ctx mock, avec/sans rivaux)');
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);

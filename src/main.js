@@ -29,6 +29,7 @@ import { Pause } from './pause.js';                                     // idée
 import { SettingsStore, SettingsMenu } from './settings.js';           // idée 2 : réglages — volumes, shake, flash (persistance localStorage)
 import { EngineAudio, CountdownRevs } from './engineaudio.js';           // bruit moteur calé sur le régime + réving sur place
 import { soundFor } from './engineSounds.js';                           // mapping véhicule → enregistrement d'échappement
+import { drawMinimap } from './minimap.js';                              // idée 3 : minimap + flèche de retour (coin haut droit)
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -770,6 +771,9 @@ function frameBody(now, dt) {
     if (wasMp && !net.connected) trackLabel += ' · CONN LOST'; // was mp, dropped mid-race
     gameState.drawHUD(ctx, w, h, SECTION_FR[info.section.name] || info.section.name, isOffTrack(info),
       trackLabel, car.vehicle.short, myPositionLabel(), waterWarn, turboState, touch.enabled);
+    // idée 3 : minimap + flèche de retour dans le coin haut droit — pas en mode
+    // tactile (pill GARAGE en haut à droite + boutons à l'écran, space déjà compté).
+    if (!touch.enabled) drawMinimap(ctx, w, h, { world, car, remotes, now, info });
     // Dashboard (point 4): bottom instrument pod — tachometer + speedometer
     // with realistic graduations scaled to the selected car.
     const st = car.vehicle && car.vehicle.stats;

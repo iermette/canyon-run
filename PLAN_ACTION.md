@@ -149,11 +149,28 @@ n'imprime que le nom de section → on peut se perdre. Minimap écran depuis le 
 (`pointAt`/`buildCenterline`) : joueur + rivaux (`remotes`) + zones d'eau ; off-piste, flèche
 vers le prochain checkpoint (`CHECKPOINT_GAP` existe).
 
-- [ ] Fichiers : nouveau `src/minimap.js` (ou section HUD dans `main.js`) ; lire `world.cl`.
-- [ ] Étapes : projeter `cl.pts` en espace écran (scale/offset) ; dessiner piste, joueur,
+- [x] Fichiers : nouveau `src/minimap.js` (ou section HUD dans `main.js`) ; lire `world.cl`.
+- [x] Étapes : projeter `cl.pts` en espace écran (scale/offset) ; dessiner piste, joueur,
   rivaux, eau ; si `trackInfoAt(...).dist` > seuil, flèche vers prochain checkpoint.
-- [ ] Critère : la minimap reflète la forme réelle du circuit ; flèche visible off-piste.
-- [ ] Test : `tests/improvements.mjs` — section minimap (projection depuis `cl`, flèche off-piste).
+- [x] Critère : la minimap reflète la forme réelle du circuit ; flèche visible off-piste.
+- [x] Test : `tests/improvements.mjs` — section minimap (projection depuis `cl`, flèche off-piste).
+
+> **Livrée.** Nouveau module `src/minimap.js` : surface pure testable sans canvas (même motif que
+> `Pause`/`SettingsMenu`/`mapGamepad`) — `minimapBox` (carré coin haut droit, ≤ 170 px, borné à
+> 24 % de l'écran sur petits écrans, plancher 60 px), `fitProjection` (bbox de `cl.pts` → échelle
+> uniforme x=y : la forme du circuit n'est pas déformée, bbox centrée dans le panneau),
+> `nextCheckpointS` (première valeur d'arc strictement devant ; après le dernier la piste boucle →
+> `cps[0]` ; liste vide → null), `arrowFor` (null dans la piste / sans checkpoints ; sinon
+> `{ from: voiture, to: pointAt(cl, cpS) }` — les checkpoints sont des valeurs d'arc, converties en
+> pose avant projection). `drawMinimap` ne peint que ce que les pures décident : panneau sombre
+> translucide + liseré ambre (identité HUD), eau (`world.water`, clippée au panneau), piste =
+> polyline complète du centreline, rivaux en points à leur couleur de lobby (`remotes.sampleAt`,
+> API réelle vérifiée), joueur ambre cerclé de noir, flèche `#f5a623` avec tête hors piste.
+> Choix : hors-piste réutilise `isOffTrack(info)` (même source de vérité que le HUD) plutôt qu'un
+> seuil `dist` dupliqué. Câblage `main.js` : après `drawHUD`, dans la branche course uniquement
+> (jamais garage/circuit/ending/scoring), désactivé en mode tactile (pill GARAGE haut droite +
+> boutons à l'écran). Tests : 18 vérifications vertes (boîte, projection, 5 sémantiques de cible,
+> flèche dans/hors piste, intégration monde réel, peinture ctx mock) + suite complète `smoke: OK`.
 
 ## Idée 5 — Meilleur temps par voiture
 
