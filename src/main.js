@@ -27,6 +27,7 @@ import { SpeedFX } from './speedfx.js';                               // idée 8
 import { fadeAlpha } from './utils.js';                                // idée 10 : fondu de transition
 import { Pause } from './pause.js';                                     // idée 1 : pause (Échap/P) — machine à états testable
 import { SettingsStore, SettingsMenu } from './settings.js';           // idée 2 : réglages — volumes, shake, flash (persistance localStorage)
+import { FavoritesStore } from './favorites.js';                       // M4 : favoris du garage (étoiles, persistés localStorage)
 import { EngineAudio, CountdownRevs } from './engineaudio.js';           // bruit moteur calé sur le régime + réving sur place
 import { soundFor } from './engineSounds.js';                           // mapping véhicule → enregistrement d'échappement
 import { drawMinimap } from './minimap.js';                              // idée 3 : minimap + flèche de retour (coin haut droit)
@@ -83,7 +84,9 @@ let lastS = 0;                // my arc-length on the track (snapshots + ranking
 let snapAccum = 0;
 let finishSent = false;
 
-const garage = new Garage();
+// M4 : le store de favoris du garage vit dans localStorage (même garde que
+// RecordsStore/GhostStore/SettingsStore plus bas — undefined en test headless).
+const garage = new Garage(new FavoritesStore(typeof localStorage !== 'undefined' ? localStorage : null));
 garage.shareUrl = location.href.split('#')[0];
 garage.draftName = playerName; // prefill the name screen from ?name=... if present
 const circuitMenu = new CircuitMenu();
@@ -362,6 +365,9 @@ canvas.addEventListener('click', (e) => {
   }
   if (!garage.wheelDone) { input.virtualTap('Enter'); return; } // tap confirms the family roulette
   const action = garage.handleClick(e.clientX, e.clientY);
+  // M4 : bascule d'étoile favori — la sélection (et donc le 'ready' MP) ne
+  // change pas, pas de renvoi serveur. Le toast de confirmation arrive en M10.
+  if (action && action.type === 'fav') return;
   if (action === 'select' && mode === 'mp') {
     garage.localReady = false; // new selection: my 'ready' is stale
     net.send({ t: 'vehicle', vehicleId: garage.selected.id });

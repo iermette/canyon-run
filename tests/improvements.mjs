@@ -22,6 +22,7 @@ import { SettingsStore, SettingsMenu, SETTINGS_ITEMS, SETTINGS_STEP } from '../s
 import { minimapBox, fitProjection, nextCheckpointS, arrowFor, drawMinimap } from '../src/minimap.js';
 import { RecordsStore, vehicleKey } from '../src/records.js';
 import { Garage, chipVehicleShort } from '../src/garage.js';
+import { FavoritesStore, FAVORITES_KEY } from '../src/favorites.js';
 
 let fails = 0;
 function ok(cond, msg) {
@@ -829,6 +830,140 @@ console.log('\n-- idée 9 : audio adaptatif (crissement slip, whoosh NOS, bips d
   ok(texts.filter((s) => s.startsWith('· ')).length === 1 && texts.includes(`· ${ae86.short}`),
     'chips : seul le joueur à id valide a un short voiture');
   ok(!texts.some((s) => s.includes('nope-404')), 'chips : jamais de rendu de id brut');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n-- M4 : tri + favoris persistés au garage --');
+{
+  // Storage factice (même moule que les autres stores : Map + getItem/setItem).
+  const mem = () => {
+    const m = new Map();
+    return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) };
+  };
+
+  // -- FavoritesStore pur --
+  ok(FAVORITES_KEY === 'canyon.favorites.v1', 'store : clé versionnée canyon.favorites.v1');
+  const s0 = new FavoritesStore(mem());
+  ok(s0.size === 0 && s0.has('x') === false, 'store : neuf → vide');
+  ok(s0.toggle('ae86') === true && s0.has('ae86') === true && s0.size === 1, 'store : toggle ajoute → true');
+  ok(s0.toggle('ae86') === false && s0.has('ae86') === false && s0.size === 0, 'store : re-toggle retire → false');
+  ok(s0.toggle('') === false && s0.toggle(42) === false && s0.toggle(null) === false && s0.size === 0,
+    'store : ids vides/non-string → no-op false');
+  s0.toggle('ae86'); s0.toggle('f40');
+  const reloaded = new FavoritesStore(s0.storage);
+  ok(reloaded.has('ae86') && reloaded.has('f40') && reloaded.size === 2,
+    'store : persistance — un nouveau store relit les ids depuis le même storage');
+  const broken = new FavoritesStore({ getItem: () => '{{{', setItem: () => {} });
+  ok(broken.size === 0, 'store : JSON corrompu → ensemble vide, sans throw');
+  const notArray = new FavoritesStore({ getItem: () => '{"a":1}', setItem: () => {} });
+  ok(notArray.size === 0, 'store : JSON non-tableau → ensemble vide');
+  const noStore = new FavoritesStore(null);
+  noStore.toggle('ae86');
+  ok(noStore.has('ae86'), 'store : storage null → mémoire seul, pas de crash');
+
+  // -- Garage : ordre par défaut = nom (inchangé) --
+  const g = new Garage();
+  ok(g.sortIdx === 0 && g.favOnly === false, 'garage : départ tri Nom, sans filtre ★');
+  ok(g.list.length === VEHICLES.length, 'garage : liste complète au départ (invariant rebuild constructeur)');
+  const byName = g.list.every((v, i, a) => i === 0 || a[i - 1].name.localeCompare(v.name, 'fr') <= 0);
+  ok(byName, 'garage : mode Nom → ordre alphabétique (localeCompare fr)');
+
+  // -- Les 4 modes trient chacun, et le cycle boucle --
+  const ERA = { '80s': 80, '90s': 90, '00s': 100, '10s': 110, '20s': 120 };
+  g.cycleSort(1);
+  const eras = g.list.map((v) => ERA[v.era] || 0);
+  ok(eras.every((d, i) => i === 0 || eras[i - 1] <= d),
+    'garage : mode Époque → décennies croissantes (map explicite, parseInt("00s") piégé)');
+  g.cycleSort(1);
+  const speeds = g.list.map((v) => v.stats.topSpeed);
+  ok(speeds.every((s, i) => i === 0 || speeds[i - 1] >= s),
+    'garage : mode Vitesse → topSpeed décroissant (mieux en tête)');
+  g.cycleSort(1);
+  const grips = g.list.map((v) => v.grip);
+  ok(grips.every((s, i) => i === 0 || grips[i - 1] >= s),
+    'garage : mode Grip → grip brut décroissant (colonne affichée)');
+  g.cycleSort(1);
+  ok(g.sortIdx === 0, 'garage : le cycle boucle après 4 modes → retour Nom');
+
+  // -- Favoris TOUJOURS en tête, quel que soit le mode --
+  g.cycleSort(1); g.cycleSort(1); // mode Vitesse
+  const first = g.list[0].id, second = g.list[1].id;
+  ok(g.toggleFav(second) === true, 'garage : toggleFav → true à l\'ajout');
+  const ids = g.list.map((v) => v.id);
+  const firstNonFav = ids.findIndex((id) => !g.favorites.has(id));
+  const favFirst = g.list[0].id === second &&
+    ids.slice(0, firstNonFav).every((id) => g.favorites.has(id)) &&
+    ids.slice(firstNonFav).every((id) => !g.favorites.has(id));
+  ok(favFirst, 'garage : favori en tête de liste même en mode Vitesse');
+  ok(g.toggleFav(second) === false && g.list[0].id === first, 'garage : re-toggle retire → l\'ordre de tri reprend la main');
+
+  // -- Clavier : ArrowRight/ArrowLeft cycles le tri (touches libres sur cet écran) --
+  g.nameDone = true; g.wheelDone = true;
+  const right = { wasPressed: (k) => k === 'ArrowRight', drainChars: () => '' };
+  const before = g.sortIdx;
+  ok(g.update(right) === null && g.sortIdx === (before + 1) % 4, 'garage : ArrowRight → cycle de tri +1');
+  const left = { wasPressed: (k) => k === 'ArrowLeft', drainChars: () => '' };
+  g.update(left);
+  ok(g.sortIdx === before, 'garage : ArrowLeft → cycle de tri −1 (retour au mode de départ)');
+
+  // -- Chip ★ : filtre + jamais de cul-de-sac --
+  g.toggleFav('toyota-ae86'); g.toggleFav('ferrari-f40');
+  g.favOnly = true; g.rebuild();
+  ok(g.list.length === 2 && g.list.every((v) => g.favorites.has(v.id)),
+    'garage : filtre ★ → seulement les favoris');
+  g.favorites.clear(); g.rebuild();
+  ok(g.list.length === 0, 'garage : ★ actif sans favori → liste vide');
+  const esc = { wasPressed: (k) => k === 'Escape', drainChars: () => '' };
+  g.update(esc);
+  ok(g.favOnly === false && g.list.length === VEHICLES.length,
+    'garage : liste vide + Échap → ★/filtre effacés, liste revenue (pas de cul-de-sac)');
+
+  // -- Clic : zone étoile en fin de ligne, bouton ⇅, chip ★ --
+  g.rowRects = [{ x: 100, y: 100, w: 300, h: 50, idx: 0 }];
+  const rowId = g.list[0].id;
+  const starOn = g.handleClick(390, 120); // x > 100+300−26 → zone étoile
+  ok(starOn && starOn.type === 'fav' && starOn.id === rowId && starOn.on === true,
+    'garage : clic zone étoile → {fav, id, on:true} (pas \'select\')');
+  const starOff = g.handleClick(390, 120);
+  ok(starOff && starOff.type === 'fav' && starOff.on === false, 'garage : re-clic étoile → on:false');
+  ok(g.handleClick(150, 120) === 'select', 'garage : clic milieu de ligne → select (comportement existant)');
+  g.rowRects = [];
+  g.sortRect = { x: 0, y: 0, w: 30, h: 30 };
+  const sBefore = g.sortIdx;
+  ok(g.handleClick(15, 15) === 'select' && g.sortIdx === (sBefore + 1) % 4,
+    'garage : clic bouton ⇅ → cycle de tri');
+  g.sortRect = null;
+  g.chipRects = [{ id: 'FAV', x: 0, y: 50, w: 40, h: 30 }];
+  g.handleClick(20, 60);
+  ok(g.favOnly === true, 'garage : clic chip ★ → favOnly activé');
+  g.handleClick(20, 60);
+  ok(g.favOnly === false, 'garage : re-clic chip ★ → désactivé');
+
+  // -- Chips régionales : 5 chips dont ★, count = nb de favoris --
+  const texts = [];
+  const noop = () => {};
+  const ctx = new Proxy({}, {
+    get: (t, k) => {
+      if (k === 'measureText') return (s) => ({ width: String(s).length * 7 });
+      if (k === 'fillText') return (s) => { texts.push(String(s)); };
+      return k in t ? t[k] : noop;
+    },
+    set: (t, k, v) => { t[k] = v; return true; },
+  });
+  g.chipRects = [];
+  g.favorites.clear(); g.toggleFav('toyota-ae86');
+  g.drawRegionChips(ctx, 0, 0, 500, 220, 10);
+  ok(g.chipRects.length === 5 && g.chipRects[4].id === 'FAV', 'chips : 5 chips, ★ en 5e position');
+  ok(texts.includes('★') && texts.includes('1'), 'chips : glyph ★ + count = nb de favoris');
+
+  // -- Persistance bout-en-bout via le store injecté --
+  const storage = mem();
+  const store = new FavoritesStore(storage);
+  const g2 = new Garage(store);
+  g2.toggleFav('bmw-m3-e30');
+  ok(store.has('bmw-m3-e30'), 'garage : toggle persisté dans le store injecté');
+  const g3 = new Garage(new FavoritesStore(storage));
+  ok(g3.favorites.has('bmw-m3-e30'), 'garage : un nouveau Garage relit les favoris depuis le même storage');
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);

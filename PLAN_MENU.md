@@ -113,17 +113,42 @@ validation), tout en gardant les raccourcis clavier existants. Joueur manette in
 **But** : retrouver ses voitures d'habitude et ranger la liste de 267 (le tri par nom
 existe déjà, figé ligne 196 — l'idée l'ouvre en cycle + ajoute les favoris).
 
-- [ ] Fichiers : nouveau `src/favorites.js` (store localStorage injectable, moule
+- [x] Fichiers : nouveau `src/favorites.js` (store localStorage injectable, moule
   `SettingsStore`), `src/garage.js` (cycle de tri + étoile + chip « ★ Favoris »),
   `tests/improvements.mjs`.
-- [ ] Étapes : cycle de tri nom (défaut) / era / vitesse max / grip via touche (T) + bouton
+- [x] Étapes : cycle de tri nom (défaut) / era / vitesse max / grip via touche (T) + bouton
   barre d'action ; favori par ligne via F (ligne curseur) ou clic sur l'étoile ; persistance
   `canyon.favorites.v1` ; chip « ★ Favoris » dans la rangée région (filtre + tri favoris).
-- [ ] Critère : tri stable, persistance après rechargement (storage injecté dans les tests),
+- [x] Critère : tri stable, persistance après rechargement (storage injecté dans les tests),
   filtre favoris combinable avec région/query, aucune régression du picker (mémoire #60 :
   `rebuild()` reste appelé au constructeur).
-- [ ] Test : `tests/improvements.mjs` — section favoris/tri (ordre trié, round-trip storage,
+- [x] Test : `tests/improvements.mjs` — section favoris/tri (ordre trié, round-trip storage,
   filtre chip, rebuild au constructeur intact).
+
+> **Livrée.** Deux écarts assumés vs les étapes, tranchés à l'ancrage : les touches T et F
+> sont inutilisables — `drainChars` (`src/input.js:88-90`) capture toute touche imprimable,
+> donc T/F sont des lettres de recherche (« ford », « turbo ») ; le cycle de tri part sur
+> ArrowLeft/Right (zéro match dans `garage.js` : entièrement libres en phase liste, déjà
+> mappées depuis le D-pad par `mapGamepad`) + bouton ⇅ dans la barre d'action (zone de
+> recherche réduite de 36 px pour loger le bouton), et le favori est clic/tap sur l'étoile
+> en fin de ligne uniquement (pas de touche). Store `src/favorites.js` : `FavoritesStore`
+> sur le moule exact de `SettingsStore` (stockage injectable, JSON + try/catch, `_load`/
+> `_save`, clé versionnée `canyon.favorites.v1`, `has`/`size`/`toggle`/`clear`) ; storage
+> `null` → mémoire seul, JSON corrompu/non-tableau → set vide sans throw. Garage : 4 modes
+> de tri (Nom défaut / Époque / Vitesse / Grip) + `cycleSort(±1)`, comparateur d'ère sur une
+> map de décennies explicite (`parseInt("00s")` donne 0 — piège évité) ; invariant
+> « favoris toujours en tête » garanti par un `rebuild()` immédiat dans `toggleFav` (le
+> test l'a attrapé d'abord : la bascule seule ne suffisait pas) ; chip « ★ Favoris » en 5e
+> position avec compteur, `favOnly` combinable avec région/query ; jamais de cul-de-sac :
+> Échap sur liste vide (0 favori avec ★ actif) efface ★/région/query et reconstruit.
+> Câblage `src/main.js` : `new Garage(new FavoritesStore(localStorage))` (garde
+> `typeof localStorage`), clic étoile → `{type:'fav'}` sans renvoi serveur (la sélection
+> ne change pas) — toast de confirmation différé à M10. Tests : section M4 dans
+> `tests/improvements.mjs` — store (clé, toggle, round-trip storage, corrompu, null),
+> garage (4 modes + boucle du cycle, favori en tête même en mode Vitesse, re-toggle,
+> ArrowLeft/Right, filtre ★, liste vide + Échap, clics étoile/milieu/⇅/chip, persistance
+> cross-instance), chips (5 positions, ★ + count). Isolé vert puis `npm test` complet vert
+> (11 maillons, `smoke: OK`).
 
 ## M5 — Scoreboard : écart Δ au leader + record perso ★
 

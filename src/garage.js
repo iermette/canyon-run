@@ -4,6 +4,7 @@ import { FAMILIES, FAMILY_NAMES, FAMILY_COLORS, pickFamilyIndex, Roulette } from
 import { drawSpeedometer } from './speedometer.js';
 import { carSprite, loadCarSprite } from './carSprites.js';
 import { fmtTime } from './records.js';
+import { FavoritesStore } from './favorites.js';
 
 const BAR_KEYS = ['speed', 'accel', 'grip'];
 const BAR_LABELS = ['SPD', 'ACC', 'GRIP'];
@@ -24,6 +25,20 @@ const GEO = {
 };
 const REGION_COUNT = { ALL: VEHICLES.length };
 for (const v of VEHICLES) REGION_COUNT[v.region] = (REGION_COUNT[v.region] || 0) + 1;
+
+// M4 : modes de tri (bouton ⇅ de la barre recherche / ArrowLeft-ArrowRight —
+// libres sur cet écran, et mapGamepad les branche déjà sur le D-pad). Les
+// favoris restent TOUJOURS en tête de liste quel que soit le mode ; le mode
+// n'ordonne que le reste. L'ère est un catalogue borné ('80s'..'20s',
+// vehicleData.js) — map explicite : parseInt('00s') vaudrait 0 et trierait
+// les 2000 avant les 80. Vitesse et grip classent du mieux au pire.
+const ERA_ORDER = { '80s': 80, '90s': 90, '00s': 100, '10s': 110, '20s': 120 };
+const SORT_MODES = [
+  { key: 'name', label: 'Nom', cmp: (a, b) => a.name.localeCompare(b.name, 'fr') },
+  { key: 'era', label: 'Époque', cmp: (a, b) => (ERA_ORDER[a.era] || 0) - (ERA_ORDER[b.era] || 0) || a.name.localeCompare(b.name, 'fr') },
+  { key: 'speed', label: 'Vitesse', cmp: (a, b) => b.stats.topSpeed - a.stats.topSpeed || a.name.localeCompare(b.name, 'fr') },
+  { key: 'grip', label: 'Grip', cmp: (a, b) => b.grip - a.grip || a.name.localeCompare(b.name, 'fr') },
+];
 
 // A deliberately coarse, recognisable world map (12 x 7 grid, 1 = land).
 // North America (left), Europe + Africa (center), Japan (top right), a hint of
@@ -57,7 +72,10 @@ export function chipVehicleShort(id) {
 // preview with the stat bars. Doubles as the multiplayer lobby (player list,
 // shareable address, ready/start flow) — that protocol is unchanged.
 export class Garage {
-  constructor() {
+  // `favoritesStore` (M4) : store de favoris injectable — main.js passe un
+  // store localStorage, les tests headless passent null (favoris en mémoire,
+  // non persistés).
+  constructor(favoritesStore = null) {
     this.mode = 'solo'; // 'solo' | 'mp'
     this.players = []; // lobby entries: {id, name, vehicleId, ready, color}
     this.you = null; // my player id in mp mode
@@ -92,6 +110,7 @@ export class Garage {
     this.searchRect = null;
     this.clearRect = null;
     this.randomRect = null;
+    this.sortRect = null; // M4 : bouton ⇅ (cycle de tri) de la barre recherche
     this.listPanelRect = null; // vehicle-list viewport rect (touch drag-scroll zone)
 
     this.thumbCache = new Map();
@@ -117,6 +136,13 @@ export class Garage {
     this.mpDrawnFamily = null; // mp: the server-drawn family (null = not drawn yet)
     this.mpDrawRequested = false; // mp: a {t:'draw'} request is in flight
     this.mpDrawWait = 0; // mp: time spent waiting for the server's draw (retry clock)
+
+    // M4 : tri + favoris. `favorites` se construit AVANT rebuild() — le
+    // comparateur en dépend. Stockage localStorage gardé comme les autres
+    // stores (RecordsStore/GhostStore/SettingsStore câblés dans main.js).
+    this.favorites = favoritesStore || new FavoritesStore(null);
+    this.sortIdx = 0; // index dans SORT_MODES (0 = Nom, le tri historique)
+    this.favOnly = false; // chip ★ : ne montrer que les favoris
 
     // Build the initial (unfiltered) list so the picker is never empty on entry.
     this.rebuild();
@@ -201,8 +227,9 @@ export class Garage {
     const keep = (v) =>
       (famIds === null || famIds.has(v.id)) &&
       (this.region === 'ALL' || v.region === this.region) &&
+      (!this.favOnly || this.favorites.has(v.id)) && // M4 : chip ★ Favoris
       (!q || v.name.toLowerCase().includes(q) || v.short.toLowerCase().includes(q));
-    const list = VEHICLES.filter(keep).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+    const list = VEHICLES.filter(keep).sort(this.comparator());
 
     const prevId = keepSelection && this.list[this.cursor] ? this.list[this.cursor].id : null;
     let idx = prevId ? list.findIndex((v) => v.id === prevId) : 0;
@@ -254,6 +281,28 @@ export class Garage {
     this.setRegion(REGION_ORDER[(i + dir + REGION_ORDER.length) % REGION_ORDER.length]);
   }
 
+  // M4 : favoris d'abord, puis le mode de tri courant (départage par nom).
+  comparator() {
+    const mode = SORT_MODES[this.sortIdx];
+    const fav = (v) => (this.favorites.has(v.id) ? 0 : 1);
+    return (a, b) => fav(a) - fav(b) || mode.cmp(a, b);
+  }
+
+  cycleSort(dir = 1) {
+    this.sortIdx = (this.sortIdx + dir + SORT_MODES.length) % SORT_MODES.length;
+    this.rebuild();
+  }
+
+  // M4 : étoile d'une ligne (clic/tap dans la zone de droite). Retourne
+  // l'état après bascule. Pas de touche : F est une lettre de recherche.
+  // Rebuild immédiat : l'invariant « favoris toujours en tête » doit tenir
+  // dès la bascule, pas seulement au prochain cycle de tri.
+  toggleFav(id) {
+    const on = this.favorites.toggle(id);
+    this.rebuild();
+    return on;
+  }
+
   // ---- input ---------------------------------------------------------------
 
   update(input) {
@@ -261,7 +310,14 @@ export class Garage {
     if (!this.wheelDone) return this.updateWheel(input);
     this.tick();
     const N = this.list.length;
-    if (!N) return null;
+    if (!N) {
+      // M4 : jamais de cul-de-sac — même liste vide (ex. 0 favori avec ★
+      // actif), Échap doit pouvoir effacer le filtre ★/région/recherche.
+      if (input.wasPressed('Escape') && (this.query || this.region !== 'ALL' || this.favOnly)) {
+        this.query = ''; this.region = 'ALL'; this.favOnly = false; this.rebuild();
+      }
+      return null;
+    }
 
     let moved = false;
     if (input.wasPressed('ArrowDown') || input.wasPressed('KeyS')) { this.cursor = (this.cursor + 1) % N; moved = true; }
@@ -279,10 +335,14 @@ export class Garage {
       if (this.mode === 'mp') { this.localReady = false; return 'vehicle'; }
     }
 
+    // M4 : cycle de tri — ArrowLeft/Right ne servent à rien sur cet écran.
+    if (input.wasPressed('ArrowRight')) { this.cycleSort(1); return null; }
+    if (input.wasPressed('ArrowLeft')) { this.cycleSort(-1); return null; }
+
     // Text goes to the search box; BackSpace deletes, Escape clears the filter.
     if (input.wasPressed('BackSpace') && this.query) { this.query = this.query.slice(0, -1); this.rebuild(); return null; }
     if (input.wasPressed('Escape')) {
-      if (this.query || this.region !== 'ALL') { this.query = ''; this.region = 'ALL'; this.rebuild(); return null; }
+      if (this.query || this.region !== 'ALL' || this.favOnly) { this.query = ''; this.region = 'ALL'; this.favOnly = false; this.rebuild(); return null; }
     }
     const typed = input.drainChars();
     if (typed) { this.query = (this.query + typed).slice(0, 24); this.rebuild(); return null; }
@@ -370,9 +430,18 @@ export class Garage {
     if (inRect(x, y, this.btnRect)) return 'confirm';
     if (inRect(x, y, this.randomRect)) { this.randomCar(); return 'select'; }
     if (inRect(x, y, this.clearRect)) { this.query = ''; this.rebuild(); return 'select'; }
-    for (const c of this.chipRects) if (inRect(x, y, c)) { this.setRegion(c.id); return 'select'; }
+    if (this.sortRect && inRect(x, y, this.sortRect)) { this.cycleSort(1); return 'select'; } // M4 : bouton ⇅
+    for (const c of this.chipRects) if (inRect(x, y, c)) {
+      if (c.id === 'FAV') { this.favOnly = !this.favOnly; this.rebuild(); return 'select'; } // M4 : chip ★
+      this.setRegion(c.id); return 'select';
+    }
     for (const m of this.markerRects) if (Math.hypot(x - m.cx, y - m.cy) <= m.r) { this.setRegion(m.id); return 'select'; }
-    for (const r of this.rowRects) if (inRect(x, y, r)) { this.selectRow(r.idx); this.previewT = 0; this.lastPreviewId = this.list[this.cursor].id; return 'select'; }
+    for (const r of this.rowRects) if (inRect(x, y, r)) {
+      // M4 : bord droit de la ligne = zone étoile (bascule le favori sans
+      // changer la sélection).
+      if (x > r.x + r.w - 26) { const v = this.list[r.idx]; if (v) return { type: 'fav', id: v.id, on: this.toggleFav(v.id) }; }
+      this.selectRow(r.idx); this.previewT = 0; this.lastPreviewId = this.list[this.cursor].id; return 'select';
+    }
     return false;
   }
 
@@ -674,7 +743,7 @@ export class Garage {
   // map panel (bottom-anchored) and the portrait stacked layout (own strip).
   drawRegionChips(ctx, x, y, w, h, pad) {
     this.chipRects = [];
-    const chips = REGION_ORDER;
+    const chips = REGION_ORDER.concat(['FAV']); // M4 : ★ Favoris en 5e chip
     const chipGap = 6;
     const total = w - pad * 2;
     const chipW = (total - chipGap * (chips.length - 1)) / chips.length;
@@ -683,7 +752,8 @@ export class Garage {
     ctx.textBaseline = 'middle';
     chips.forEach((id, i) => {
       const cx = x + pad + i * (chipW + chipGap);
-      const active = this.region === id;
+      const isFav = id === 'FAV'; // M4
+      const active = isFav ? this.favOnly : this.region === id;
       roundRectPath(ctx, cx, chipY, chipW, chipH, 8);
       ctx.fillStyle = active ? 'rgba(255,210,62,0.18)' : 'rgba(255,255,255,0.05)';
       ctx.fill();
@@ -693,11 +763,11 @@ export class Garage {
       ctx.textAlign = 'center';
       ctx.font = '700 11px system-ui, sans-serif';
       ctx.fillStyle = active ? '#ffd23e' : '#dfe6ee';
-      const label = REGION_LABEL[id].split(' ')[0];
+      const label = isFav ? '★' : REGION_LABEL[id].split(' ')[0]; // M4
       ctx.fillText(label, cx + chipW / 2 - 7, chipY + chipH / 2 - 4);
       ctx.font = '500 9px system-ui, sans-serif';
       ctx.fillStyle = active ? 'rgba(255,210,62,0.8)' : 'rgba(232,237,244,0.55)';
-      ctx.fillText(String(REGION_COUNT[id] || 0), cx + chipW / 2 - 7, chipY + chipH / 2 + 9);
+      ctx.fillText(isFav ? String(this.favorites.size) : String(REGION_COUNT[id] || 0), cx + chipW / 2 - 7, chipY + chipH / 2 + 9); // M4
       this.chipRects.push({ id, x: cx, y: chipY, w: chipW, h: chipH });
     });
     ctx.textBaseline = 'alphabetic';
@@ -753,8 +823,9 @@ export class Garage {
     ctx.strokeStyle = 'rgba(255,255,255,0.14)';
     ctx.stroke();
 
-    // search box (always active — typing filters the list)
-    const sw = vw - 40, sh = 30;
+    // search box (always active — typing filters the list). M4 : -36px pour
+    // laisser la place au bouton ⇅ à côté du dé.
+    const sw = vw - 76, sh = 30;
     const sx = vx, sy = y + pad;
     roundRectPath(ctx, sx, sy, sw, sh, 8);
     ctx.fillStyle = 'rgba(10,14,22,0.5)';
@@ -799,13 +870,26 @@ export class Garage {
     ctx.fillStyle = '#9fc2ff';
     ctx.fillText('⚄', rr.x + rr.w / 2, rr.y + rr.h / 2 + 1);
     this.randomRect = rr;
+    // M4 : bouton de tri (⇅) — cycle des modes, même rangée que le dé.
+    const sr = { x: sx + sw + 42, y: sy, w: 30, h: sh };
+    roundRectPath(ctx, sr.x, sr.y, sr.w, sr.h, 8);
+    ctx.fillStyle = 'rgba(127,178,255,0.12)';
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(127,178,255,0.45)';
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.font = '15px system-ui, sans-serif';
+    ctx.fillStyle = '#9fc2ff';
+    ctx.fillText('⇅', sr.x + sr.w / 2, sr.y + sr.h / 2 + 1);
+    this.sortRect = sr;
 
-    // count + active filter
+    // count + active filter (M4 : + filtre ★ et mode de tri courant)
     ctx.textAlign = 'right';
     ctx.font = '600 11px system-ui, sans-serif';
     ctx.fillStyle = 'rgba(232,237,244,0.6)';
-    const filterLabel = this.region === 'ALL' ? 'Monde' : REGION_LABEL[this.region];
-    ctx.fillText(`${this.list.length} voitures · ${filterLabel}`, vx + vw, sy + sh + 14);
+    const filterLabel = this.favOnly ? 'Favoris ★' : this.region === 'ALL' ? 'Monde' : REGION_LABEL[this.region];
+    ctx.fillText(`${this.list.length} voitures · ${filterLabel} · tri : ${SORT_MODES[this.sortIdx].label}`, vx + vw, sy + sh + 14);
 
     // scroll viewport
     ctx.save();
@@ -820,7 +904,9 @@ export class Garage {
       ctx.textBaseline = 'middle';
       ctx.font = '500 14px system-ui, sans-serif';
       ctx.fillStyle = 'rgba(232,237,244,0.5)';
-      ctx.fillText('Aucune voiture ne correspond — efface la recherche', vx + vw / 2, vy + vh / 2);
+      ctx.fillText(this.favOnly && !this.query
+        ? 'Aucune favorite — marque une voiture avec l\'étoile ★ en fin de ligne'
+        : 'Aucune voiture ne correspond — efface la recherche', vx + vw / 2, vy + vh / 2);
     }
 
     const first = Math.max(0, Math.floor(this.scrollY / ROW_H) - 1);
@@ -874,6 +960,13 @@ export class Garage {
       ctx.font = '500 9px system-ui, sans-serif';
       ctx.fillStyle = 'rgba(232,237,244,0.45)';
       ctx.fillText('u/s', vx + vw - 34, ry + ROW_H / 2 + 9);
+
+      // M4 : étoile favori — bord droit de la ligne (clic/tap pour basculer).
+      const fav = this.favorites.has(v.id);
+      ctx.textAlign = 'center';
+      ctx.font = '700 14px system-ui, sans-serif';
+      ctx.fillStyle = fav ? '#ffd23e' : sel ? 'rgba(255,210,62,0.45)' : 'rgba(232,237,244,0.25)';
+      ctx.fillText(fav ? '★' : '☆', vx + vw - 16, ry + ROW_H / 2 + 1);
 
       this.rowRects.push({ x: rx, y: ry + 2, w: rw, h: ROW_H - 4, idx: i });
       ctx.globalAlpha = 1;
