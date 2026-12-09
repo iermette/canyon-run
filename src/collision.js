@@ -69,6 +69,24 @@ export function nearMissHits(car, obstacles) {
   return hits;
 }
 
+// Idée 7 : canettes NOS ramassées au passage — renvoie les indices des canettes
+// touchées par un des cercles de collision du véhicule. Les canettes déjà
+// ramassées sont ignorées ; le flag taken est posé par main.js (+1 charge,
+// popup). Pur : aucun effet de bord.
+export function pickupsHit(pickups, car) {
+  const hits = [];
+  if (!pickups || !pickups.length) return hits;
+  const cols = car.colliders();
+  for (let i = 0; i < pickups.length; i++) {
+    const p = pickups[i];
+    if (p.taken) continue;
+    for (const c of cols) {
+      if (circleVsCircle(c.x, c.y, c.r, p.x, p.y, p.r)) { hits.push(i); break; }
+    }
+  }
+  return hits;
+}
+
 export function waterContact(car, world) {
   const w = world.water;
   const reach = 80; // wider than any vehicle: skip the point tests when far away

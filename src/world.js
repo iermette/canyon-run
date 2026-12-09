@@ -196,6 +196,32 @@ function drawObstacles(ctx, obstacles) {
   }
 }
 
+// Idée 7 : canette NOS sur la piste — corps rouge, bande ambre, reflet métal.
+// Dessinée sous les voitures (comme les obstacles) ; une canette ramassée
+// disparaît (taken est posé par main.js).
+function drawPickups(ctx, pickups) {
+  for (const p of pickups) {
+    if (p.taken) continue;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.beginPath();
+    ctx.arc(0, 0, p.r, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = '#b03a2e';
+    ctx.fillRect(-p.r, -p.r, p.r * 2, p.r * 2);
+    ctx.fillStyle = '#f5a623'; // bande ambre (identité du jeu)
+    ctx.fillRect(-p.r, -3.5, p.r * 2, 7);
+    ctx.fillStyle = 'rgba(255,255,255,0.5)'; // reflet métal en haut
+    ctx.fillRect(-p.r, -p.r, p.r * 2, 3);
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+}
+
 // ---- generated-track dressing ---------------------------------------------
 
 const sectionMid = (sec, total) => (sec.from + Math.min(sec.to, total)) / 2;
@@ -265,6 +291,30 @@ function makeObstacles(cl, sections, rnd, density = 1.0) {
   }
 
   return obs;
+}
+
+// Idée 7 : canettes NOS posées le long de la centreline — sections larges (OPEN,
+// approche arrivée), décalages variés. Ce sont des ramassages, pas des obstacles :
+// elles n'interagissent jamais avec getHitObstacle/nearMissHits (test dédié dans
+// collision.js) ; rouler dessus donne +1 charge NOS (main.js). Stream RNG séparé
+// (comme le décor) pour ne pas déranger la disposition des obstacles/déco.
+function makePickups(cl, sections, rnd) {
+  const cans = [];
+  const r = 12;
+  const finishS = cl.total - 300;
+  const put = (sec, s, side) => {
+    const maxOff = sec.width / 2 - r - 6; // stays on the road surface
+    if (maxOff <= 4) return;
+    const off = lerp(0.35, 1, rnd()) * maxOff * side;
+    cans.push({ r, taken: false, ...placeOnTrack(cl, s, off) });
+  };
+  const open = sections.find((s) => s.name === 'OPEN');
+  const finish = sections.find((s) => s.name === 'FINISH');
+  const oA = open.from + 350, oB = open.to - 150;
+  for (const f of [0.12, 0.4, 0.68, 0.9]) put(open, lerp(oA, oB, f), rnd() < 0.5 ? -1 : 1);
+  put(finish, finishS - 195, rnd() < 0.5 ? -1 : 1); // slalom : passer en le croisant
+  put(finish, finishS - 90, rnd() < 0.5 ? -1 : 1);
+  return cans;
 }
 
 // Decor density: 0..1 circuit decoration density (default 0.5 -> mid).
@@ -456,6 +506,7 @@ function drawScene(ctx, world, vw, vh) {
   put(SECTION_FR.FINISH, world.finishS + 80, -(finishSec.width / 2 + 50));
 
   drawObstacles(ctx, world.obstacles);
+  drawPickups(ctx, world.pickups); // idée 7 : canettes sous les voitures, au-dessus de la route
 }
 
 // ---- world builders -----------------------------------------------------------
@@ -479,6 +530,14 @@ function buildClassicWorld(opts) {
     { shape: 'circle', kind: 'cone',   r: 16, ...placeOnTrack(cl, 7200, -50) },  // finish approach (slalom)
   ];
 
+  // Idée 7 : canettes NOS sur le classique — sections larges, décalages variés.
+  // 7125 entre les deux cônes du slalom : la prendre = le passer en le croisant.
+  const pickups = [
+    { r: 12, taken: false, ...placeOnTrack(cl, 1050, -70) },  // open section
+    { r: 12, taken: false, ...placeOnTrack(cl, 2050, 65) },   // open section
+    { r: 12, taken: false, ...placeOnTrack(cl, 7125, 0) },    // slalom (ligne risquée)
+  ];
+
   const water = makeWater(chunks);
   const tunnelCenter = pointAt(cl, 3600);
   const trees = [
@@ -488,7 +547,7 @@ function buildClassicWorld(opts) {
   ];
 
   return {
-    seed: 0, cl, sections, chunks, obstacles, water, tunnelCenter, trees, checkpoints,
+    seed: 0, cl, sections, chunks, obstacles, water, tunnelCenter, trees, checkpoints, pickups,
     biome: null, config: null,
     finishS: FINISH_S, startLineS: opts.startLineS ?? START_LINE_S,
 
@@ -550,13 +609,15 @@ function buildGeneratedWorld(seed, opts) {
   // A second RNG stream so the dressing is decorrelated from the walk itself.
   const rnd = mulberry32(seed ^ 0x9e3779b9);
   const obstacles = makeObstacles(cl, sections, rnd, worldObstacleDensity(opts));
+  // Idée 7 : canettes NOS — troisième stream RNG, décorrélé des obstacles et du décor.
+  const pickups = makePickups(cl, sections, mulberry32(seed ^ 0x51ab77bd));
   const water = makeWater(chunks);
   const tunnelCenter = pointAt(cl, (t0 + t1) / 2);
   const ranges = config ? chainRanges(config.biomes, total) : null;
   const trees = makeDecor(cl, sections, water, rnd, worldDecorDensity(opts), config ? config.biomes : null);
 
   return {
-    seed, cl, sections, chunks, obstacles, water, tunnelCenter, trees, checkpoints,
+    seed, cl, sections, chunks, obstacles, water, tunnelCenter, trees, checkpoints, pickups,
     biome: config ? config.biomes : null,
     ranges,
     config,

@@ -4,7 +4,7 @@ import { DriftFX } from './driftfx.js';
 import { Camera } from './camera.js';
 import { Input } from './input.js';
 import { TouchControls } from './touch.js';
-import { getHitObstacle, isOffTrack, waterContact, nearMissHits } from './collision.js';
+import { getHitObstacle, isOffTrack, waterContact, nearMissHits, pickupsHit } from './collision.js';
 import { GameState, State, MANUAL_RESPAWN_PENALTY } from './gameState.js';
 import { chaseTarget } from './turbo.js';
 import { contactBump, PUSHER_SLOWDOWN, vehicleById } from './bump.js';
@@ -650,6 +650,16 @@ function frameBody(now, dt) {
           }
         }
       }
+      // Idée 7 : canettes NOS sur la piste — au passage : +1 charge + popup.
+      // Le monde est reconstruit à chaque manche (countdown MP / confirm solo) :
+      // les flags taken sont donc remis à zéro naturellement.
+      for (const i of pickupsHit(world.pickups, car)) {
+        const p = world.pickups[i];
+        p.taken = true;
+        car.nos.addCharges(1);
+        popups.push({ x: p.x, y: p.y - 30, text: '+1 NOS', until: now + 900 });
+      }
+
       // Idée 5 : enregistre la trajectoire du record personnel pendant la course.
       ghostRec.sample(sdt, car);
       // Idée 8 : particules de vitesse (streaks radiaux + poussière hors-piste).

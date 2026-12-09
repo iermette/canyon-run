@@ -207,12 +207,31 @@ et à la ligne d'arrivée : vrai critère de choix de voiture au-delà des barre
 ramassage dans `makeObstacles` : canettes sur les lignes droites, +1 charge, popup « +FRÔLÉ »-style.
 Donne une raison de prendre des lignes risquées et nourrit la boucle drift → NOS → ramassage.
 
-- [ ] Fichiers : `src/world.js` (`makeObstacles` : type pickup canette), `src/main.js`
+- [x] Fichiers : `src/world.js` (`makeObstacles` : type pickup canette), `src/main.js`
   (détection ramassage + `car.nos` +1 charge + popup), `src/nos.js` si besoin d'un `addCharge`.
-- [ ] Étapes : poser des canettes le long du centreline (offset varié) ; collision joueur →
+- [x] Étapes : poser des canettes le long du centreline (offset varié) ; collision joueur →
   +1 charge (plafond ?), popup, disparaît ; reset au début de manche.
-- [ ] Critère : une canette ramassée donne +1 charge NOS ; popup affiché ; reset par manche.
-- [ ] Test : `tests/improvements.mjs` — section pickups NOS.
+- [x] Critère : une canette ramassée donne +1 charge NOS ; popup affiché ; reset par manche.
+- [x] Test : `tests/improvements.mjs` — section pickups NOS.
+
+> **Livrée.** `makePickups(cl, sections, rnd)` dans `src/world.js` — stream RNG séparé
+> (`mulberry32(seed ^ 0x51ab77bd)`, comme le décor) pour ne pas déranger la disposition
+> obstacles/déco : 4 canettes en section OPEN (fractions 0.12/0.4/0.68/0.9 de
+> `[open.from+350, open.to−150]`, décalages `lerp(0.35,1)` du centre, côté alterné) + 2 en
+> approche arrivée (`finishS−195`, `finishS−90` — slalom : la prendre = la croiser). Garde
+> `maxOff = width/2 − r − 6` : toujours sur la chaussée. Classique : 3 canettes posées à la
+> main (deux en OPEN, une au slalom 7125 entre les cônes). `drawPickups` : corps rouge +
+> bande ambre (identité du jeu) + reflet métal, dessinée sous les voitures ; `taken` →
+> disparaît. `pickupsHit(pickups, car)` dans `src/collision.js` — pur (aucun effet de bord) :
+> cercles de collision du véhicule vs canettes non prises, renvoie les indices ; jamais
+> croisé avec `getHitObstacle`/`nearMissHits`. Câblage `src/main.js` (branche course, bloc
+> frôlé) : par hit → `taken = true`, `car.nos.addCharges(1)` (`addCharges` existait déjà —
+> bonus idée 1, sans plafond), popup « +1 NOS » à la position de la canette. Reset par
+> manche : le monde est reconstruit à chaque countdown MP / confirm solo → canettes neuves,
+> aucune ligne de reset à écrire. `src/nos.js` inchangé. Tests : 11 vérifications vertes
+> (3 classique, 6 générées seed 7/42, projection indépendante → toutes dans la largeur de
+> section, déterminisme même seed, reset monde neuf, `pickupsHit` pur — hit/loin/déjà prise,
+> voiture réelle posée sur la canette → exactement 1 hit) + suite complète `smoke: OK`.
 
 ## Idée 9 — Audio adaptatif piloté par le drift
 

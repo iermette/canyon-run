@@ -5,7 +5,7 @@ import { GameState, State, MANUAL_RESPAWN_PENALTY } from '../src/gameState.js';
 import { Car } from '../src/car.js';
 import { VEHICLES } from '../src/vehicles.js';
 import { Remotes } from '../src/remotes.js';
-import { nearMissHits } from '../src/collision.js';
+import { nearMissHits, pickupsHit } from '../src/collision.js';
 import { Camera, ZOOM_SPEED_OUT } from '../src/camera.js';
 import { SpeedFX } from '../src/speedfx.js';
 import { draftTarget, DRAFT_MIN_GAP, DRAFT_MAX_GAP, DRAFT_RANGE, DRAFT_DRAG_MULT } from '../src/draft.js';
@@ -13,7 +13,7 @@ import { eventForSeed, EVENTS } from '../src/events.js';
 import { DriftScore, NEAR_MISS_POINTS, NOS_PER_SCORE, MAX_NOS_BONUS, COMBO_STEP, CHAIN_GRACE } from '../src/driftscore.js';
 import { GhostRecorder, ghostPoseAt, GhostStore, SAMPLE_HZ } from '../src/ghost.js';
 import { drawDashboard, resetNeedles, debugNeedles, engineRpm } from '../src/speedometer.js';
-import { fadeAlpha } from '../src/utils.js';
+import { fadeAlpha, closestPointOnSegment } from '../src/utils.js';
 import { CountdownRevs, EngineAudio, REV_IDLE, REV_CEIL } from '../src/engineaudio.js';
 import { Input, mapGamepad } from '../src/input.js';
 import { Pause } from '../src/pause.js';
@@ -638,6 +638,62 @@ console.log('\n-- idée 5 : meilleur temps par (circuit, voiture) --');
   const s2 = new RecordsStore(fake);
   const back = s2.bestForVehicle('Circuit B', 'ae86');
   ok(back !== null && back.time === 30, 'persistance : le temps par voiture survit au rebuild du store');
+}
+
+// ---------------------------------------------------------------------------
+// Idée 7 — canettes NOS sur la piste : au passage +1 charge, reset par manche.
+// ---------------------------------------------------------------------------
+{
+  // Les deux pistes ont des canettes : classique (posé à la main) + générées (seed).
+  const wClassic = createWorld(0);
+  ok(wClassic.pickups.length === 3, 'classique : 3 canettes sur la piste');
+  for (const seed of [7, 42]) {
+    const w = createWorld(seed);
+    ok(w.pickups.length === 6, `seed ${seed} : générée, 6 canettes (4 OPEN + 2 approche arrivée)`);
+  }
+
+  // Chaque canette est sur la route : distance à la centreline ≤ moitié de la
+  // largeur de sa section (projection indépendante, via closestPointOnSegment).
+  const onRoad = (w, p) => {
+    let best = { d2: Infinity, s: 0 };
+    for (let i = 1; i < w.cl.pts.length; i++) {
+      const a = w.cl.pts[i - 1], b = w.cl.pts[i];
+      const c = closestPointOnSegment(p.x, p.y, a.x, a.y, b.x, b.y);
+      const d2 = (c.x - p.x) ** 2 + (c.y - p.y) ** 2;
+      if (d2 < best.d2) best = { d2, s: w.cl.cum[i - 1] + c.t * (w.cl.cum[i] - w.cl.cum[i - 1]) };
+    }
+    const sec = w.sections.find((s) => best.s < s.to) || w.sections[w.sections.length - 1];
+    return Math.sqrt(best.d2) <= sec.width / 2;
+  };
+  for (const w of [wClassic, createWorld(7)]) {
+    ok(w.pickups.every((p) => onRoad(w, p)), 'canettes : toutes sur la route (dans la largeur de section)');
+  }
+
+  // Déterminisme : même seed → mêmes canettes (disposition et taken=false).
+  const a1 = createWorld(7).pickups, a2 = createWorld(7).pickups;
+  ok(JSON.stringify(a1) === JSON.stringify(a2), 'déterminisme : même seed → mêmes canettes');
+
+  // Reset par manche : des canettes ramassées ne traversent pas le monde suivant.
+  const w = createWorld(7);
+  for (const p of w.pickups) p.taken = true;
+  ok(createWorld(7).pickups.every((p) => !p.taken), 'reset manche : monde neuf → canettes disponibles');
+
+  // pickupsHit : test pur, voiture factice (contrat colliders()).
+  // Monde neuf : le « reset manche » ci-dessus a marqué taken sur w.
+  const w2 = createWorld(7);
+  const can = w2.pickups[0];
+  const onCan = { colliders: () => [{ x: can.x, y: can.y, r: 20 }] };
+  ok(pickupsHit(w2.pickups, onCan).includes(0), 'ramassage : voiture sur la canette → hit');
+  const far = { colliders: () => [{ x: 1e6, y: 1e6, r: 20 }] };
+  ok(pickupsHit(w2.pickups, far).length === 0, 'ramassage : voiture loin → aucun hit');
+  can.taken = true;
+  ok(pickupsHit(w2.pickups, onCan).length === 0, 'ramassage : canette déjà prise → plus de hit');
+
+  // Intégration voiture réelle : les colliders du véhicule touchent vraiment la canette.
+  const car = new Car(wClassic, sports);
+  car.x = wClassic.pickups[0].x;
+  car.y = wClassic.pickups[0].y;
+  ok(pickupsHit(wClassic.pickups, car).length === 1, 'voiture réelle : posée sur la canette → exactement 1 hit');
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);
