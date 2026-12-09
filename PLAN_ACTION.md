@@ -1,0 +1,196 @@
+# Plan d'action — 10 idées UI/gameplay
+
+Contexte : les 10 améliorations ont été acceptées. L'idée 10 (crash juice : hit-stop +
+shake sinusoïdal) est **déjà livrée** (commit 7a993a2). Les idées 1 à 9 restent à coder.
+Règle : on avance étape par étape, on code tout le plan sans redemander d'approbation par
+item (mémoire #495). Un commit par idée une fois les tests verts.
+
+## État des lieux (ancres vérifiées dans le code)
+
+- `src/main.js` : machine à phases `intro → garage → circuit → countdown → racing → ending →
+  scoring`. Branche course = `update`/`draw` du `racing`. Clock rAF séparé du `now` serveur.
+- `src/input.js` : `Input` tient un `Set held` alimenté par keydown/keyup ; `wasPressed(code)`,
+  `isDown(code)`. Clavier seul. Touch = `src/touch.js` (boutons virtuels).
+- `src/camera.js` : déjà réécrit (trauma + sinusoïdes), API `shakeAmt` conservée.
+- `src/gameState.js` : suit les checkpoints pour le respawn crash (`crash()`, respawn au
+  dernier point passed). C'est la même mécanique que l'idée 6.
+- `src/world.js` : `buildCenterline` → `{pts, cum, total}` ; `pointAt(cl, s)`,
+  `placeOnTrack`, `trackInfoAt(cl, sections, x, y)` → `{dist, s, section}` ; `makeObstacles`
+  place les obstacles ; `respawnAt(x,y)` renvoie la pose du dernier checkpoint ;
+  `CHECKPOINT_GAP = 1200`.
+- `src/car.js` : `respawnAt(pose{x,y,angle})`, `slip` (angle de glisse, rad), `rearWheels()`
+  → `[{x,y}×2]`, `flashHeadlights(d)`, `applyKnock`.
+- `src/records.js` : `RecordsStore` indexé par `circuitKey` uniquement (pas par voiture).
+- `src/garage.js` : `confirmUntil` + countdown + ✓ par joueur **déjà présents** (idée 4).
+- `src/nos.js` : 2 charges, `activate()`, `exhausted`. `src/engineaudio.js` : moteur seul.
+- Tests : `tests/improvements.mjs` (motif : `import { X } from '../src/x.js'` + assertions
+  `if (!c) { console.error('FAIL: ...'); process.exitCode = 1; }`). npm scripts :
+  `test:improvements`, `test:features`, `test:playability`, `test:multiplayer`, `test:smoke`.
+
+## Ordre d'implémentation (indépendance d'abord, un fichier principal à la fois)
+
+1. **Idée 8 — Gamepad** (isolé, `input.js` seul) — gain rapide.
+2. **Idée 1 — Pause (Escape/P)** — machine à phases `main.js`.
+3. **Idée 2 — Settings** — nouveau module + `main.js` + `garage.js`.
+4. **Idée 6 — Respawn manuel au checkpoint** (+3 s) — branche course `main.js` + `car/world`.
+5. **Idée 3 — Minimap + flèche de retour** — nouveau module HUD + `world.js` (`cl`).
+6. **Idée 5 — Meilleur temps par voiture** — `records.js` + `garage.js` + ligne d'arrivée.
+7. **Idée 7 — Canettes NOS sur la piste** — `world.js` (`makeObstacles`) + ramassage `main.js`.
+8. **Idée 9 — Audio adaptatif drift** — `engineaudio.js` + `main.js` (`car.slip`, NOS, compte à rebours).
+9. **Idée 4 — Lobby MP confirmation** — vérifier/étendre `garage.js` (déjà en place).
+
+---
+
+## Idée 8 — Support manette (gamepad)
+
+**But** : poll la Gamepad API dans `Input`. Stick gauche = direction, triggers = gaz/frein,
+bumpers = NOS/turbo, boutons façade = clignotants/phares. Tout mappe sur les mêmes codes,
+le reste du jeu (touch inclus) est inchangé.
+
+- [x] Fichier : `src/input.js` (+ câblage `src/main.js`, tests `tests/improvements.mjs`).
+- [x] Étapes : `pollGamepad()` appelé en tête de `frameBody` (avant toute lecture d'input) ;
+  `navigator.getGamepads()` ; `mapGamepad` pur (testable) mappe axes/boutons vers les `code`
+  existants — stick gauche X→steer analogique, RT−LT→throttle analogique, LB(4)→`KeyF` (NOS),
+  RB(5)→`Space` (turbo), X(2)→`KeyX`, B(1)→`KeyV`, Y(3)→`KeyC`, A(0)→`Enter`, D-pad→flèches.
+  Injecté via le même `held` Set + front `wasPressed` (edge dédupliqué, `isDown` continu).
+- [x] Critère : section gamepad de `tests/improvements.mjs` avec faux gamepad injecté
+  (`getPads` injectable) ; un appui bumper remonte `wasPressed('KeyF')` une seule fois, pas de
+  répétition tant que maintenu ; `readDrive` fusionne manette+clavier (repli numérique intact).
+- [x] Test : `npm test` vert (chaîne complète, `smoke: OK`).
+
+> **Livrée.** `mapGamepad` est pur (aucun effet de bord → testable directly). API publique
+> `held`/`wasPressed`/`isDown`/`readDrive` conservée → main.js, touch.js et tous les
+> consommateurs inchangés. `pollGamepad` est injectable (`getPads` par défaut =
+> `navigator.getGamepads`). Headless-safe (garde `typeof window`). NOS = `KeyF` (mémoire #498),
+> pas `KeyN` (coquille du plan corrigée).
+
+## Idée 1 — Menu pause (Escape / P)
+
+**But** : la machine à phases n'a aucune pause. Solo : figer la sim + overlay
+« Reprendre / Garage / Records ». MP : la sim est server-authoritative → « pause » = offre
+d'abandonner la manche (KeyG existe déjà mais est invisible).
+
+- [x] Fichiers : `src/pause.js` (nouvelle classe `Pause` — machine à états pure, testable),
+  `src/main.js` (gates + overlay + reset).
+- [x] Étapes : hook `input.wasPressed('Escape')`/`KeyP` dans `frameBody` pendant `racing` ;
+  gate `pause.steps` sur les branches racing/touch ; overlay sur la scène gelée ; MP : offre
+  d'abandon via KeyG en pause. Pas de chirurgie horloge : `dt` déjà clampé à 0.05 dans `frame()`.
+- [x] Critère : en pause, la sim ne bouge plus (position voiture figée, snapshots MP non publiés)
+  mais l'horloge UI/camera continue ; `Escape` reprise sans saut de temps.
+- [x] Test : `tests/improvements.mjs` — section pause (hold/resume/abandon/guard/reset).
+
+> **Livrée.** Choix de design : un booléen `paused` porté par la classe `Pause` (`src/pause.js`),
+> pas une nouvelle `phase === 'paused'` — une phase dédiée re-déclencherait le flash GO à la
+> reprise. Anti-fuite système : `pause.guard(phase)` tourne every-frame et relâche la pause dès
+> que la phase quitte `'racing'` (toGarage/switchWorld couverts sans reset explicite) ;
+> `pause.reset()` en plus au `startRace`. MP : pause = gel local, les snapshots de position et le
+> chrono cessent d'être publiés (le serveur garde la dernière position) ; le classement se fait à
+> l'ordre d'arrivée → pas d'exploit du chrono gelé. KeyG en pause = abandon (solo → garage,
+> MP → `{t:'quit'}`). Moteur mis au silence pendant la pause (`engineAudio.silence()`).
+
+## Idée 2 — Écran de settings
+
+**But** : rien n'existe. Volumes (titleMusic, engineSounds), shake 0–100 %, réduction du flash
+(exigence accessibilité game-feel, WCAG 2.3.1). Persistance localStorage. Atteignable depuis
+garage ET menu pause.
+
+- [ ] Fichiers : nouveau `src/settings.js` (load/save localStorage + valeurs par défaut) ;
+  `src/main.js` (phase/overlay settings + application shake/flash/volume) ; `src/garage.js`
+  (entrée menu) ; brancher `camera.shake`/flash sur le multiplicateur.
+- [ ] Étapes : module settings ; overlay navigable (monter/descendre/choisir) ; appliquer
+  `shakeScale` au trauma caméra, `flashScale` aux flashs, volumes aux AudioNodes.
+- [ ] Critère : shake à 0 % = plus desecousse ; persiste après rechargement ; accessible garage+pause.
+- [ ] Test : `tests/improvements.mjs` — section settings (round-trip localStorage, shakeScale appliqué).
+
+## Idée 6 — Respawn manuel au dernier checkpoint (+3 s)
+
+**But** : on peut rester bloqué dans l'herbe/l'eau sans crasher (le splash ne part que si deux
+opposites sont immergés), sans sortie. Une touche en course → retour au dernier checkpoint avec
+pénalité de temps (+3 s). `gameState` suit déjà les checkpoints pour le respawn crash.
+
+- [ ] Fichiers : `src/main.js` (touche + pénalité), `src/gameState.js` (lastCheckpoint),
+  `src/car.js`/`src/world.js` (`respawnAt` existants).
+- [ ] Étapes : touche (ex. KeyR) pendant `racing` → `world.respawnAt` dernier checkpoint →
+  `car.respawnAt(pose)` → ajouter +3 s au chrono (pénalité), petit feedback (popup « +3 s »).
+- [ ] Critère : respawn au dernier checkpoint passed (jamais plus loin) ; chrono += 3 s.
+- [ ] Test : `tests/improvements.mjs` — section respawn manuel.
+
+## Idée 3 — Minimap + flèche de retour
+
+**But** : le circuit est un random-walk qui tourne à chaque segment (mémoire #125) et le HUD
+n'imprime que le nom de section → on peut se perdre. Minimap écran depuis le centreline
+(`pointAt`/`buildCenterline`) : joueur + rivaux (`remotes`) + zones d'eau ; off-piste, flèche
+vers le prochain checkpoint (`CHECKPOINT_GAP` existe).
+
+- [ ] Fichiers : nouveau `src/minimap.js` (ou section HUD dans `main.js`) ; lire `world.cl`.
+- [ ] Étapes : projeter `cl.pts` en espace écran (scale/offset) ; dessiner piste, joueur,
+  rivaux, eau ; si `trackInfoAt(...).dist` > seuil, flèche vers prochain checkpoint.
+- [ ] Critère : la minimap reflète la forme réelle du circuit ; flèche visible off-piste.
+- [ ] Test : `tests/improvements.mjs` — section minimap (projection depuis `cl`, flèche off-piste).
+
+## Idée 5 — Meilleur temps par voiture
+
+**But** : `RecordsStore` est indexé par circuit seulement (`circuitKey`). Ajouter une clé
+circuit+voiture et l'afficher au garage (« meilleur temps avec cette voiture sur ce circuit »)
+et à la ligne d'arrivée : vrai critère de choix de voiture au-delà des barres de stats.
+
+- [ ] Fichiers : `src/records.js` (clé `circuitKey + vehicleId`), `src/garage.js` (affichage),
+  `src/main.js` (ligne d'arrivée + sauvegarde).
+- [ ] Étapes : étendre le schéma de stockage (rétro-compat avec l'ancienne clé circuit-seule) ;
+  sauvegarder le temps à l'arrivée avec la voiture ; afficher au garage + finish.
+- [ ] Critère : un temps enregistré par (circuit, voiture) ; affiché au garage pour la voiture
+  sélectionnée ; ancien record circuit-seul conservé/migré.
+- [ ] Test : `tests/improvements.mjs` — section records par voiture.
+
+## Idée 7 — Canettes NOS sur la piste
+
+**But** : le NOS ne vient que du score (solo) et des 2 charges de base. Ajouter un type de
+ramassage dans `makeObstacles` : canettes sur les lignes droites, +1 charge, popup « +FRÔLÉ »-style.
+Donne une raison de prendre des lignes risquées et nourrit la boucle drift → NOS → ramassage.
+
+- [ ] Fichiers : `src/world.js` (`makeObstacles` : type pickup canette), `src/main.js`
+  (détection ramassage + `car.nos` +1 charge + popup), `src/nos.js` si besoin d'un `addCharge`.
+- [ ] Étapes : poser des canettes le long du centreline (offset varié) ; collision joueur →
+  +1 charge (plafond ?), popup, disparaît ; reset au début de manche.
+- [ ] Critère : une canette ramassée donne +1 charge NOS ; popup affiché ; reset par manche.
+- [ ] Test : `tests/improvements.mjs` — section pickups NOS.
+
+## Idée 9 — Audio adaptatif piloté par le drift
+
+**But** : `engineSounds` couvre le moteur, mais rien ne sonne le drift (`driftFX` est purement
+visuel), le NOS, ou le compte à rebours (juste le RPM moteur). Trois sons : crissement de pneus
+piloté par `car.slip` (la variable existe, mémoire #336), un whoosh à `nos.activate()`, et des
+bips synchronisés sur les chiffres du compte à rebours.
+
+- [ ] Fichiers : `src/engineaudio.js` (tire squeal, nos whoosh, countdown bips), `src/main.js`
+  (pilotage depuis `car.slip`, `nos.activate`, chiffres countdown).
+- [ ] Étapes : ajouter les voix audio ; module d'audio drift ; brancher slip → volume squeal ;
+  événement NOS → whoosh ; digit countdown → bip.
+- [ ] Critère : slip élevé = crissement ; NOS = whoosh ; countdown = bips par digit.
+- [ ] Test : `tests/improvements.mjs` — section audio drift (voix créées, volumes pilotés).
+
+## Idée 4 — Lobby MP : état de confirmation
+
+**But** : chaque joueur confirme sa voiture indépendamment dans la fenêtre de 50 s
+(`CONFIRM_WINDOW_MS`, mémoire #330), mais rien ne montre *qui* a confirmé ni le temps restant.
+**Constat prep** : `garage.js` a déjà `confirmUntil` + countdown dans la barre d'action + ✓ par
+joueur dans les chips → peut-être à vérifier/étendre plutôt que créer.
+
+- [ ] Fichiers : `src/garage.js` (vérifier `confirmUntil`, countdown, ✓), `server/room.js`
+  (diffuser `confirmUntil` + état confirmations) si manquant.
+- [ ] Étapes : vérifier que le client affiche la liste confirmée + le temps restant ; sinon
+  étendre la diffusion serveur et l'affichage client.
+- [ ] Critère : le lobby montre qui a confirmé et le countdown ; cohérent serveur/client.
+- [ ] Test : `tests/improvements.mjs` / `tests/multiplayer.mjs` — lobby confirmation state.
+
+---
+
+## Definition of done (chaque idée)
+
+1. Code écrit, cohérent avec le style existant (canvas pur, identité 8-bit canyon, accent
+   amber #f5a623 — mémoire #54).
+2. `aft_inspect` : 0 erreur.
+3. Section de test ajoutée dans `tests/improvements.mjs` (ou fichier adapté) + suite complète verte.
+4. Commit de la idée (fichiers édités uniquement ; exclure les `.wav` modifiés par l'utilisateur
+   et les chemins untracked — mémoires #342/#484).
+5. Pas d'attente d'approbation entre les idées : enchaîner jusqu'à la fin du plan.

@@ -15,6 +15,7 @@ import { drawDashboard, resetNeedles, debugNeedles, engineRpm } from '../src/spe
 import { fadeAlpha } from '../src/utils.js';
 import { CountdownRevs, EngineAudio, REV_IDLE, REV_CEIL } from '../src/engineaudio.js';
 import { Input, mapGamepad } from '../src/input.js';
+import { Pause } from '../src/pause.js';
 
 let fails = 0;
 function ok(cond, msg) {
@@ -327,6 +328,33 @@ console.log('\n-- vague 2 / idée 8 : support manette (gamepad) --');
   input.setVirtual('ArrowUp', true);
   ok(input.readDrive().throttle === 1, 'repli clavier : ArrowUp → throttle 1');
   input.setVirtual('ArrowUp', false);
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n-- vague 2 / idée 1 : pause (Échap/P) --');
+{
+  const p = new Pause();
+  ok(p.on === false && p.steps === true, 'pause au repos : steps (sim avance)');
+  ok(!p.hold('garage', true, true), 'Échap en garage → pas de pause');
+  ok(!p.hold('racing', false, true), 'Échap en course mais voiture pas PLAYING → pas de pause');
+  ok(p.hold('racing', true, true) === true, 'Échap en course + voiture PLAYING → pause');
+  ok(p.on === true && p.steps === false, 'en pause : sim gelée (steps faux)');
+  ok(!p.resume(false), 'relâcher Échap ne fait rien, toujours en pause');
+  ok(p.resume(true) === true && p.on === false && p.steps === true, 'Échap en pause → reprise');
+  ok(!p.resume(true), 'reprise hors pause → no-op');
+  p.hold('racing', true, true);
+  ok(p.abandon() === true && p.on === false, 'G en pause → abandon, pause levée');
+  ok(!p.abandon(), 'G hors pause → no-op');
+  // Anti-fuite : la pause ne survit pas à un changement de phase.
+  p.hold('racing', true, true);
+  ok(!p.guard('racing') && p.on === true, 'guard en racing → pause maintenue');
+  ok(p.guard('garage') === true && p.on === false, 'guard hors racing → pause relâchée');
+  // Scénario complet : manche → pause → fin de manche (guard) → manche suivante au repos.
+  const q = new Pause();
+  q.hold('racing', true, true);
+  q.guard('ending');
+  q.reset();
+  ok(q.on === false && q.steps === true, 'manche suivante : jamais en pause (reset + guard)');
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);

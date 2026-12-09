@@ -25,6 +25,7 @@ import { draftTarget, DRAFT_DRAG_MULT } from './draft.js';            // idée 3
 import { GhostRecorder, ghostPoseAt, GhostStore } from './ghost.js';  // idée 5 : fantôme du record perso
 import { SpeedFX } from './speedfx.js';                               // idée 8 : particules de vitesse
 import { fadeAlpha } from './utils.js';                                // idée 10 : fondu de transition
+import { Pause } from './pause.js';                                     // idée 1 : pause (Échap/P) — machine à états testable
 import { EngineAudio, CountdownRevs } from './engineaudio.js';           // bruit moteur calé sur le régime + réving sur place
 import { soundFor } from './engineSounds.js';                           // mapping véhicule → enregistrement d'échappement
 
@@ -311,6 +312,7 @@ let currentEvent = { id: 'none', name: '', desc: '', mods: {} }; // idée 4 : d�
 let goFlashUntil = 0;                     // idée 7 : flash ambré au GO (horloge rAF)
 let prevTurboOn = false;                   // idée 7 : déclenche le shake à l'activation turbo
 let hitStopUntil = 0;                      // idée 10 : gel simulé à l'impact (horloge rAF)
+const pause = new Pause();                   // idée 1 : menu pause (Échap/P) — fige la sim pendant la course
 let draftActive = false;                   // idée 3 : aspiration active cette frame
 const nearMissSeen = new Map();             // idée 2 : index d'obstacle -> dernier bonus (ms)
 const popups = [];                          // idée 2 : textes "+150 FRÔLÉ" flottants (espace monde)
@@ -408,6 +410,7 @@ function startRace() {
   speedFX.reset();      // idée 8
   nearMissSeen.clear(); popups.length = 0; draftActive = false; prevTurboOn = false; // idées 2+3+7
   hitStopUntil = 0; // idée 10 : pas de gel résiduel entre deux manches
+  pause.reset();    // idée 1 : nouvelle manche = jamais en pause
   driftFX.reset();
   resetNeedles(); // gauge needles start from idle/0, not the last race's values
   phase = 'countdown';
@@ -487,6 +490,21 @@ function frame(now) {
 
 function frameBody(now, dt) {
   input.pollGamepad(); // idée 8 : manette — poll avant toute lecture clavier/touch
+  // Idée 1 : pause — Échap/P fige la simulation pendant la course. La pause ne vit
+  // que pendant 'racing' : si la phase change (fin de manche, garage…), on la relâche
+  // pour ne pas la propager à la manche suivante.
+  pause.guard(phase); // anti-fuite : la pause ne survit pas hors de 'racing'
+  const escP = input.wasPressed('Escape') || input.wasPressed('KeyP');
+  if (pause.on) {
+    if (pause.resume(escP)) { /* reprendre */ }
+    else if (input.wasPressed('KeyG')) { // quitter : solo → garage, mp → abandon de la manche
+      if (mode === 'mp' && net.connected) net.send({ t: 'quit' });
+      pause.reset();
+      toGarage();
+    }
+  } else if (pause.hold(phase, gameState.state === State.PLAYING, escP)) {
+    engineAudio.silence(); // couper le moteur pendant la pause
+  }
   // Idée 4 : modificateur de manche dérivé du seed — même seed = même événement
   // sur tous les écrans, sans changement de protocole.
   currentEvent = eventForSeed(world.seed);
@@ -524,7 +542,7 @@ function frameBody(now, dt) {
     const thr = input.readDrive().throttle;
     engineAudio.setRpm(countdownRevs.update(dt, thr), thr > 0 ? 1 : 0.25);
     if (gameState.state !== State.COUNTDOWN) phase = 'racing'; // solo GO (mp waits for the server's 'go')
-  } else if (phase === 'racing') {
+  } else if (phase === 'racing' && pause.steps) { // idée 1 : en pause, la simulation est gelée
     waterWarn = false;
     turboState = null;
     draftActive = false; // idée 3 : recalculé plus bas si un rival est dans la fenêtre
@@ -691,7 +709,7 @@ function frameBody(now, dt) {
   ctx.clearRect(0, 0, w, h);
 
   // Touch layer state for this frame (see src/touch.js).
-  touch.buttonsVisible = phase === 'countdown' || phase === 'racing';
+  touch.buttonsVisible = (phase === 'countdown' || phase === 'racing') && pause.steps;
   touch.listRect = (phase === 'garage' && garage.wheelDone) ? garage.listPanelRect : null;
 
   if (phase === 'intro') { drawIntroScreen(ctx, w, h, now); return; }
@@ -744,6 +762,7 @@ function frameBody(now, dt) {
       drawSoloRecords(ctx, w, h, soloRecords.get(circuitKey(soloConfig)), soloNewRecord);
     }
     touch.draw(ctx, w, h); // on-screen driving buttons: topmost layer of the race screen
+    if (pause.on) drawPauseOverlay(ctx, w, h, now); // idée 1 : overlay de pause sur la scène gelée
   }
 
   // Idée 10 : transition de phase animée — fondu noir rapide (~250 ms).
@@ -827,6 +846,56 @@ function drawRaceOverlays(ctx, w) {
     }
     ctx.restore();
   }
+}
+
+// Idée 1 : overlay de pause — voile sombre sur la scène gelée, reprise (pulse) et
+// sortie. Solo : record du circuit affiché en ligne + retour garage. MP : la manche
+// continue côté serveur, l'option G abandonne la manche.
+function drawPauseOverlay(ctx, w, h, now) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(6,8,12,0.74)';
+  ctx.fillRect(0, 0, w, h);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  // Titre « PAUSE » — accent ambré du jeu, contour noir pour la lisibilité.
+  const ts = Math.min(w * 0.16, h * 0.2, 92);
+  ctx.font = `bold ${ts}px "Courier New", monospace`;
+  ctx.lineWidth = Math.max(3, ts * 0.05);
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+  ctx.strokeText('PAUSE', w / 2, h * 0.32);
+  ctx.fillStyle = '#f5a623';
+  ctx.fillText('PAUSE', w / 2, h * 0.32);
+  const lineH = Math.max(26, h * 0.055);
+  const fs = Math.max(15, Math.min(w * 0.03, h * 0.032));
+  let y = h * 0.5;
+  // Reprise — pulse ambré.
+  ctx.font = `bold ${fs}px "Courier New", monospace`;
+  ctx.globalAlpha = 0.62 + 0.38 * Math.sin(now / 300);
+  ctx.fillStyle = '#ffd23e';
+  ctx.fillText('REPRENDRE  —  Échap / P', w / 2, y);
+  ctx.globalAlpha = 1;
+  y += lineH * 1.5;
+  if (mode === 'mp') {
+    ctx.fillStyle = '#8fa3bf';
+    ctx.font = `bold ${Math.round(fs * 0.85)}px "Courier New", monospace`;
+    ctx.fillText('La manche continue côté serveur…', w / 2, y);
+    y += lineH * 1.3;
+    ctx.fillStyle = '#ff6b57';
+    ctx.font = `bold ${fs}px "Courier New", monospace`;
+    ctx.fillText('ABANDONNER LA MANCHE  —  G', w / 2, y);
+  } else {
+    // Solo : meilleur record du circuit, en ligne (même format que l'écran de fin).
+    const recs = soloRecords.get(circuitKey(soloConfig));
+    ctx.fillStyle = '#8fa3bf';
+    ctx.font = `bold ${Math.round(fs * 0.85)}px "Courier New", monospace`;
+    ctx.fillText(recs.length ? `Record : ${fmtTime(recs[0].time)} — ${recs[0].name}` : 'Aucun record sur ce circuit', w / 2, y);
+    y += lineH * 1.3;
+    ctx.fillStyle = '#cfd6e6';
+    ctx.font = `bold ${fs}px "Courier New", monospace`;
+    ctx.fillText('QUITTER VERS LE GARAGE  —  G', w / 2, y);
+  }
+  ctx.restore();
 }
 
 // ---- intro screen -----------------------------------------------------------------
