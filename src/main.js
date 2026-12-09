@@ -31,6 +31,7 @@ import { FavoritesStore } from './favorites.js';                       // M4 : f
 import { EngineAudio, CountdownRevs } from './engineaudio.js';           // bruit moteur calé sur le régime + réving sur place
 import { soundFor } from './engineSounds.js';                           // mapping véhicule → enregistrement d'échappement
 import { drawMinimap } from './minimap.js';                              // idée 3 : minimap + flèche de retour (coin haut droit)
+import { ToastQueue, recordToastText, garageRandomToastText, garageFavToastText, circuitRandomToastText, mpLeftToastText } from './toasts.js'; // M10 : toasts screen-space (feedback transitoire des actions de menu)
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -90,6 +91,7 @@ const garage = new Garage(new FavoritesStore(typeof localStorage !== 'undefined'
 garage.shareUrl = location.href.split('#')[0];
 garage.draftName = playerName; // prefill the name screen from ?name=... if present
 const circuitMenu = new CircuitMenu();
+const toasts = new ToastQueue(); // M10 : file de toasts screen-space (purement visuels)
 
 // Per-circuit records: solo keeps a browser store (localStorage, survives
 // restarts); mp keeps the in-memory server store (shared across rooms, dies
@@ -209,7 +211,12 @@ net.on('finished', (m) => {
   const rc = remotes.cars.get(m.id); // keep their car frozen at the finish line
   if (rc) rc.frozen = true;
 });
-net.on('left', (m) => { remotes.remove(m.id); finishedTimes.delete(m.id); });
+net.on('left', (m) => {
+  remotes.remove(m.id); finishedTimes.delete(m.id);
+  // M10 : toast de départ d'un joueur (seulement si le nom est broadcasté).
+  const leftText = mpLeftToastText(m.name);
+  if (leftText) toasts.push(leftText);
+});
 net.on('splash', (m) => remotes.splash(m.id)); // another racer went into the drink
 net.on('push', (m) => {
   // Someone rear-ended us: get shoved along their collision vector.
@@ -377,10 +384,21 @@ canvas.addEventListener('click', (e) => {
   }
   if (!garage.wheelDone) { input.virtualTap('Enter'); return; } // tap confirms the family roulette
   const action = garage.handleClick(e.clientX, e.clientY);
-  // M4 : bascule d'étoile favori — la sélection (et donc le 'ready' MP) ne
-  // change pas, pas de renvoi serveur. Le toast de confirmation arrive en M10.
-  if (action && action.type === 'fav') return;
-  if (action === 'select' && mode === 'mp') {
+  // M10 : bascule d'étoile favori — la sélection (et donc le 'ready' MP) ne
+  // change pas, pas de renvoi serveur ; on affiche juste le toast de confirmation.
+  if (action && action.type === 'fav') {
+    const favVeh = vehicleById(action.id);
+    const favText = garageFavToastText(action, favVeh);
+    if (favText) toasts.push(favText);
+    return;
+  }
+  // M10 : tirage aléatoire du garage — renvoi distinct de 'select' pour toaster
+  // sans spammer à chaque clic de ligne ; la sélection change quand même (resync MP).
+  if (action === 'random') {
+    const randText = garageRandomToastText(garage.selected);
+    if (randText) toasts.push(randText);
+    if (mode === 'mp') { garage.localReady = false; net.send({ t: 'vehicle', vehicleId: garage.selected.id }); }
+  } else if (action === 'select' && mode === 'mp') {
     garage.localReady = false; // new selection: my 'ready' is stale
     net.send({ t: 'vehicle', vehicleId: garage.selected.id });
   } else if (action === 'confirm') {
@@ -422,6 +440,9 @@ function dispatchCircuitAction(action) {
   }
   if (action === 'randomize') {
     circuitMenu.randomize();
+    // M10 : toast de tirage aléatoire du circuit (feedback transitoire).
+    const circText = circuitRandomToastText(circuitMenu.config);
+    if (circText) toasts.push(circText);
     refreshCircuitRecords();
     if (mode === 'mp' && circuitMenu.editable) net.send({ t: 'circuitValue', config: circuitMenu.config });
     return;
@@ -524,6 +545,7 @@ function frame(now) {
 }
 
 function frameBody(now, dt) {
+  toasts.update(dt); // M10 : les toasts vieillissent même en pause/réglages (feedback transitoire)
   input.pollGamepad(); // idée 8 : manette — poll avant toute lecture clavier/touch
   // Idée 1 : pause — Échap/P fige la simulation pendant la course. La pause ne vit
   // que pendant 'racing' : si la phase change (fin de manche, garage…), on la relâche
@@ -756,6 +778,10 @@ function frameBody(now, dt) {
       if (rec.isNew) {
         const samples = ghostRec.finish();
         if (samples.length > 1) ghostStore.saveBest(circuitKey(soloConfig), { time: gameState.time, vehicleId: garage.selected.id, samples });
+        // M10 : toast de record perso (feedback transitoire, purement visuel).
+        const recVeh = vehicleById(finishVehicleId);
+        const recText = recordToastText(gameState.time, recVeh ? recVeh.short : null);
+        if (recText) toasts.push(recText);
       }
     }
 
@@ -871,6 +897,9 @@ function frameBody(now, dt) {
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
   }
+  // M10 : toasts screen-space — au-dessus de la scène et du fondu de phase, sous
+  // le modal réglages (qui reste « au-dessus de tout »).
+  toasts.draw(ctx, w, h);
   // Idée 2 : menu réglages — au-dessus de tout (garage, pause, scène gelée).
   if (settingsOpen) drawSettingsOverlay(ctx, w, h, settingsMenu, now);
 }

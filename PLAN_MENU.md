@@ -273,17 +273,33 @@ et se dé-empilent proprement (le piège « menu flow as booleans breaks on the 
 **But** : un retour transitoire discret pour les actions de menu (contrairement aux popups
 world-space de gameplay).
 
-- [ ] Fichiers : nouveau `src/toasts.js` (file pure : push/ttl/plafond), `src/main.js`
+- [x] Fichiers : nouveau `src/toasts.js` (file pure : push/ttl/plafond), `src/main.js`
   (câblage + draw dans `drawScene`), sites d'appel (record solo, randomize garage/circuit,
   reset options, join/leave MP), `tests/improvements.mjs`.
-- [ ] Étapes : API `ToastQueue` : `push(text)`, `update(dt)`, `draw(ctx,w,h)` ; ttl ~2.5 s,
+- [x] Étapes : API `ToastQueue` : `push(text)`, `update(dt)`, `draw(ctx,w,h)` ; ttl ~2.5 s,
   max 3 empilés (top-center, fondu entrée/sortie) ; câblages : `soloNewRecord` (déjà détecté,
   `src/main.js:97`), bouton aléatoire garage, randomize circuit (M-noveau), reset options (M9),
   évènements MP join/leave si déjà broadcastés.
-- [ ] Critère : les toasts n'interceptent aucun input (purement visuels) ; plafond 3 ;
+- [x] Critère : les toasts n'interceptent aucun input (purement visuels) ; plafond 3 ;
   expiration propre ; zéro régression du draw principal.
-- [ ] Test : `tests/improvements.mjs` — section toasts (file pure : push/expiration/plafond,
+- [x] Test : `tests/improvements.mjs` — section toasts (file pure : push/expiration/plafond,
   draw via ctx Proxy, câblage record solo déclenche un push).
+
+> **Livrée.** Module `src/toasts.js` : `ToastQueue` — `push`/`update`/`draw` (+ `alphaOf`), ttl
+> 2.5 s, plafond 3 avec éviction FIFO, fondu symétrique 0.25 s entrée/sortie, empilement
+> top-center, typo `system-ui` + accent ambre `#f5a623` calés sur le panneau records. Câblages :
+> record solo (`if (rec.isNew)` → `recordToastText`), bouton 🎲 garage, favori garage (toast de
+> confirmation différé de M4), randomize circuit (`dispatchCircuitAction`), départ MP
+> (`net.on('left')`) ; `toasts.update(dt)` dans `frameBody` et `toasts.draw` en fin de
+> `drawScene`. Écarts assumés : (1) le bouton 🎲 du garage renvoie désormais `'random'` au lieu
+> de `'select'` — sans renvoi distinct le tirage déclencherait le resync MP de la branche
+> `'select'` ; la branche `'random'` refait le resync (`net.send vehicle`) + le toast. (2)
+> « reset options » sauté : domaine de M9 (item « Réinitialiser »), non livré — M9 câblera ce
+> toast « si M10 déjà livré ». (3) Seul le `left` MP est câblé : le serveur ne broadcaste pas le
+> `join` (seul `left` l'est, désormais avec `name: p.name` pour le libellé). Tests :
+> `tests/improvements.mjs` — section M10, 24 assertions nouvelles (libellés pinnés au caractère,
+> file push/plafond 3, TTL + `dt` NaN, fondu 0/1/1/0.5, draw via ctx Proxy recorder) ; isolé
+> vert puis `npm test` complet vert (`smoke: OK`).
 
 ---
 

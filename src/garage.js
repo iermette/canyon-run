@@ -425,10 +425,12 @@ export class Garage {
   }
 
   // Mouse. Returns 'select' (a car/region changed — main may re-sync),
-  // 'confirm' (the action button — start/ready), or false (nothing).
+  // 'random' (the 🎲 button drew a car — main toasts it; the selection still
+  // changes, so main re-syncs), 'confirm' (the action button — start/ready),
+  // or false (nothing).
   handleClick(x, y) {
     if (inRect(x, y, this.btnRect)) return 'confirm';
-    if (inRect(x, y, this.randomRect)) { this.randomCar(); return 'select'; }
+    if (inRect(x, y, this.randomRect)) { this.randomCar(); return 'random'; }
     if (inRect(x, y, this.clearRect)) { this.query = ''; this.rebuild(); return 'select'; }
     if (this.sortRect && inRect(x, y, this.sortRect)) { this.cycleSort(1); return 'select'; } // M4 : bouton ⇅
     for (const c of this.chipRects) if (inRect(x, y, c)) {

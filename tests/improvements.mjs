@@ -20,9 +20,10 @@ import { Pause } from '../src/pause.js';
 import { TitleMusic } from '../src/titlemusic.js';
 import { SettingsStore, SettingsMenu, SETTINGS_ITEMS, SETTINGS_STEP } from '../src/settings.js';
 import { minimapBox, fitProjection, nextCheckpointS, arrowFor, drawMinimap } from '../src/minimap.js';
-import { RecordsStore, vehicleKey, fmtDelta, starRow } from '../src/records.js';
+import { RecordsStore, vehicleKey, fmtDelta, starRow, circuitLabel } from '../src/records.js';
 import { Garage, chipVehicleShort } from '../src/garage.js';
 import { FavoritesStore, FAVORITES_KEY } from '../src/favorites.js';
+import { ToastQueue, recordToastText, garageRandomToastText, garageFavToastText, circuitRandomToastText, mpLeftToastText } from '../src/toasts.js';
 
 let fails = 0;
 function ok(cond, msg) {
@@ -994,6 +995,97 @@ console.log('\n-- idée M5 : écart Δ au leader + ★ record perso (scoreboard 
   ok(store.bestForVehicle('circ1', 'ae86').time === 88.5, 'bestForVehicle garde le meilleur temps');
   ok(store.recordForVehicle('circ1', 'f40', 'Pilot', 95.0).isNew === true, 'autre voiture : liste indépendante');
   ok(store.bestForVehicle('circ2', 'ae86') === null, 'autre circuit : liste indépendante');
+}
+
+console.log('\n-- M10 : toasts screen-space (file transitoire) --');
+{
+  // -- Libellés testables (toasts.js) ---------------------------------------
+  // fmtTime(88.5) → '88.50s' (Number.toFixed(2)+'s'), donc le libellé record
+  // est pinné au caractère près (★ U+2605, tiret long U+2014).
+  ok(recordToastText(88.5, 'F1') === '★ record perso 88.50s — F1',
+    'libellé record : « ★ record perso 88.50s — F1 »');
+  ok(recordToastText(88.5, null) === '★ record perso 88.50s',
+    'libellé record sans voiture : pas de tiret ni de short');
+  ok(garageRandomToastText({ short: 'F1' }) === 'voiture aléatoire : F1',
+    'libellé tirage garage : « voiture aléatoire : F1 »');
+  ok(garageRandomToastText(null) === 'voiture aléatoire',
+    'libellé tirage garage sans voiture : repli nu');
+  ok(garageFavToastText({ on: true }, { short: 'F1' }) === '★ F1 ajoutée aux favoris',
+    'libellé favori ajouté : « ★ F1 ajoutée aux favoris »');
+  ok(garageFavToastText({ on: false }, { short: 'F1' }) === 'F1 retirée des favoris',
+    'libellé favori retiré : « F1 retirée des favoris »');
+  // circuitLabel(config) → '#seed · chaîne · longueur'. On pinne d'abord que la
+  // config test produit un label non vide (préfixe seed), puis l'habillage M10.
+  const cfg = { seed: 12345, length: 9000, biomes: ['canyon'] };
+  ok(circuitLabel(cfg).startsWith('#12345'), 'circuitLabel : la config test produit un label non vide');
+  ok(circuitRandomToastText(cfg) === `circuit aléatoire : ${circuitLabel(cfg)}`,
+    'libellé tirage circuit : « circuit aléatoire : » + circuitLabel(config)');
+  ok(mpLeftToastText('Alice') === 'Alice a quitté la partie',
+    'libellé départ MP : « Alice a quitté la partie »');
+  ok(mpLeftToastText(null) === null,
+    'libellé départ MP sans nom broadcasté : null (pas de toast)');
+
+  // -- ToastQueue : pile, plafond 3, TTL ~2.5 s, fondu symétrique -----------
+  const q = new ToastQueue();
+  ok(q.items.length === 0, 'file : neuf → vide');
+  q.push('un');
+  ok(q.items.length === 1 && q.items[0].text === 'un', 'file : push → 1 toast');
+  q.push('deux');
+  q.push('trois');
+  q.push('quatre');
+  ok(q.items.length === 3, 'file : plafond 3 — le 4e toast pousse le plus ancien hors de la pile');
+  ok(q.items.map((it) => it.text).join(',') === 'deux,trois,quatre',
+    'file : les plus anciens sautent en tête (éviction FIFO)');
+
+  // TTL : vieillissement en secondes, expiry strict à TTL.
+  const qTtl = new ToastQueue();
+  qTtl.push('vieux');
+  qTtl.update(1.0);
+  ok(qTtl.items.length === 1, 'TTL : age 1.0 s < 2.5 → toujours là');
+  qTtl.update(1.6);
+  ok(qTtl.items.length === 0, 'TTL : age cumulé 2.6 s ≥ 2.5 → expiré');
+  qTtl.push('x');
+  qTtl.update(NaN);
+  ok(qTtl.items.length === 1, 'TTL : dt non fini (NaN) → pas de saut, age inchangé');
+
+  // Fondu symétrique : montée à l'entrée, maintien, descente en sortie.
+  const qA = new ToastQueue();
+  qA.push('a');
+  const itA = qA.items[0];
+  ok(qA.alphaOf(itA) === 0, 'fondu : age 0 → alpha 0 (entrée)');
+  itA.age = 0.25;
+  ok(qA.alphaOf(itA) === 1, 'fondu : age = TOAST_FADE → alpha 1 (entrée pleine)');
+  itA.age = 1.0;
+  ok(qA.alphaOf(itA) === 1, 'fondu : milieu de vie → alpha 1 (maintien)');
+  itA.age = 2.375;
+  ok(qA.alphaOf(itA) === 0.5, 'fondu : age 2.375 (TTL−0.125) → alpha 0.5 (sortie mi-chemin)');
+
+  // -- draw via ctx recorder (même moule que la peinture garage) ------------
+  const texts = [];
+  const noop = () => {};
+  const ctx = new Proxy({}, {
+    get: (t, k) => {
+      if (k === 'measureText') return (s) => ({ width: String(s).length * 7 });
+      if (k === 'fillText') return (s) => { texts.push(String(s)); };
+      return k in t ? t[k] : noop;
+    },
+    set: (t, k, v) => { t[k] = v; return true; },
+  });
+  const qDraw = new ToastQueue();
+  qDraw.push('toast un');
+  qDraw.push('toast deux');
+  qDraw.push('toast trois');
+  // age dans la zone « maintien » → alpha 1 → chaque toast peint (fillText).
+  qDraw.items.forEach((it, i) => { it.age = 0.3 + i * 0.1; });
+  let drew = true;
+  try { qDraw.draw(ctx, 1280, 720); } catch { drew = false; }
+  ok(drew, 'draw : file non vide → peinture sans throw via ctx recorder');
+  ok(texts.includes('toast un') && texts.includes('toast deux') && texts.includes('toast trois'),
+    'draw : chaque toast top-center peint (fillText capturé)');
+  const qEmpty = new ToastQueue();
+  let drewEmpty = true;
+  try { qEmpty.draw(ctx, 1280, 720); } catch { drewEmpty = false; }
+  ok(drewEmpty, 'draw : file vide → no-op sans throw');
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);

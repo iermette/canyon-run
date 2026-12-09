@@ -126,11 +126,11 @@ class Room {
         this.phase = 'lobby';
         return;
       }
-      this.broadcast({ t: 'left', id: p.id });
+      this.broadcast({ t: 'left', id: p.id, name: p.name });
       this.maybeEndRound(); // a leaver may be the last racer -> end the round
     } else if (this.phase === 'scoring') {
       // A player leaves the scoreboard: the rest stay, minus the departed.
-      this.broadcast({ t: 'left', id: p.id });
+      this.broadcast({ t: 'left', id: p.id, name: p.name });
     }
     for (const q of this.players.values()) this.sendLobbyTo(q);
   }
@@ -261,7 +261,7 @@ class Room {
         // The quitter didn't finish: record them as DNF so the shared
         // scoreboard accounts for every racer in the round.
         this.results.push({ id: p.id, name: p.name, vehicleId: p.vehicleId, order: 0, time: null, dnf: true, points: 0 });
-        this.broadcast({ t: 'left', id: p.id });
+        this.broadcast({ t: 'left', id: p.id, name: p.name });
         this.maybeEndRound(); // a leaver may be the last racer -> end the round
         break;
 
