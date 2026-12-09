@@ -176,7 +176,7 @@ net.on('countdown', (m) => {
   engineAudio.setVoice(soundFor(ownVehicle)); // MP: charge l'enregistrement du véhicule diffusé par le serveur
   car.resetNOS(); // fresh NOS packs each race (point 2)
   if (pendingNosBonus > 0) { car.nos.addCharges(pendingNosBonus); pendingNosBonus = 0; } // idée 1 : bonus de la manche précédente
-  driftScore.reset(); ghostRec.reset(); speedFX.reset(); nearMissSeen.clear(); popups.length = 0; draftActive = false; prevTurboOn = false;
+  driftScore.reset(); ghostRec.reset(); speedFX.reset(); nearMissSeen.clear(); popups.length = 0; draftActive = false; prevTurboOn = false; hitStopUntil = 0; // idée 10
   phase = 'countdown';
   gameState.beginCountdown(m.duration / 1000, true); // synced: the server's 'go' ends it
   camera.snapTo(car.x, car.y);
@@ -310,6 +310,7 @@ const speedFX = new SpeedFX();            // idée 8 : streaks radiaux + poussi�
 let currentEvent = { id: 'none', name: '', desc: '', mods: {} }; // idée 4 : dérivé du seed
 let goFlashUntil = 0;                     // idée 7 : flash ambré au GO (horloge rAF)
 let prevTurboOn = false;                   // idée 7 : déclenche le shake à l'activation turbo
+let hitStopUntil = 0;                      // idée 10 : gel simulé à l'impact (horloge rAF)
 let draftActive = false;                   // idée 3 : aspiration active cette frame
 const nearMissSeen = new Map();             // idée 2 : index d'obstacle -> dernier bonus (ms)
 const popups = [];                          // idée 2 : textes "+150 FRÔLÉ" flottants (espace monde)
@@ -318,6 +319,8 @@ let phaseChangedAt = -1e9;                  // idée 10 : début du fondu
 const NEAR_MISS_COOLDOWN_MS = 1500;         // un bonus par obstacle et par fenêtre
 const GO_FLASH_MS = 420;                    // idée 7 : durée du flash au GO
 const FADE_MS = 260;                        // idée 10 : fondu de transition de phase
+const HITSTOP_CRASH_MS = 110;               // idée 10 : accrochage → gel court
+const HITSTOP_SPLASH_MS = 80;               // idée 10 : plouf → gel plus court
 tryConnect();
 
 // Mouse / touch picking: the canvas is fullscreen, so client coords are already
@@ -404,6 +407,7 @@ function startRace() {
   ghostRec.reset();     // idée 5 : on enregistre la prochaine tentative de record
   speedFX.reset();      // idée 8
   nearMissSeen.clear(); popups.length = 0; draftActive = false; prevTurboOn = false; // idées 2+3+7
+  hitStopUntil = 0; // idée 10 : pas de gel résiduel entre deux manches
   driftFX.reset();
   resetNeedles(); // gauge needles start from idle/0, not the last race's values
   phase = 'countdown';
@@ -425,7 +429,7 @@ function switchWorld(next) {
   car.world = next;
   car.reset();
   driftFX.reset(); // marks live in the old track's coordinates
-  driftScore.reset(); ghostRec.reset(); speedFX.reset(); nearMissSeen.clear(); popups.length = 0; draftActive = false; prevTurboOn = false;
+  driftScore.reset(); ghostRec.reset(); speedFX.reset(); nearMissSeen.clear(); popups.length = 0; draftActive = false; prevTurboOn = false; hitStopUntil = 0; // idée 10
   camera.snapTo(car.x, car.y);
   gameState.reset();
 }
@@ -523,6 +527,10 @@ function frameBody(now, dt) {
     waterWarn = false;
     turboState = null;
     draftActive = false; // idée 3 : recalculé plus bas si un rival est dans la fenêtre
+    // Idée 10 : hit-stop — l'impact gèle la simulation ~0.1s (caméra et shake
+    // continuent en temps réel). hitStopUntil est un horodatage max : seule la
+    // dernière invocation compte, pas de pile à dépiler.
+    const sdt = now < hitStopUntil ? 0 : dt;
     if (gameState.state !== State.PLAYING) engineAudio.silence(); // course finie / crash-restart : on coupe le moteur
     // Signals + headlight (point 3): X left, C flash, V right. Held keys are
     // set every frame; the headlight flash is a single press.
@@ -549,7 +557,7 @@ function frameBody(now, dt) {
       draftActive = mode === 'mp' && net.connected && draftTarget(world, car, remotes, now) !== null;
       const raceMods = currentEvent.mods || {};
       const driveNow = input.readDrive();
-      car.update(dt, { ...driveNow, turbo, mods: draftActive ? { ...raceMods, dragMult: DRAFT_DRAG_MULT } : raceMods }, surface);
+      car.update(sdt, { ...driveNow, turbo, mods: draftActive ? { ...raceMods, dragMult: DRAFT_DRAG_MULT } : raceMods }, surface);
       // Bruit moteur calé sur le régime : le pitch suit le compte-tours (boîte 6 rapports).
       {
         const stv = car.vehicle && car.vehicle.stats;
@@ -557,23 +565,28 @@ function frameBody(now, dt) {
         engineAudio.setRpm(engineRpm(car.speed * kmhF, stv ? (stv.topSpeed || stv.maxSpeed || 0) * kmhF : 0),
           Math.max(0.25, driveNow.throttle));
       }
-      driftFX.update(car, dt); // smoke + skid marks follow the slide
+      driftFX.update(car, sdt); // smoke + skid marks follow the slide (gelés pendant le hit-stop)
       const hit = getHitObstacle(car, world.obstacles);
       const drink = hit ? { wet: 0, sunk: false } : waterContact(car, world);
       if (hit) {
         gameState.crash({ x: car.x, y: car.y });
+        // idée 10 : l'accrochage gèle la simulation et secoue le monde (trauma)
+        hitStopUntil = Math.max(hitStopUntil, now + HITSTOP_CRASH_MS);
+        camera.shake(20);
       } else if (drink.sunk) {
         // Two opposite wheels in the water: plouf! and back to the start line.
         gameState.splash({ x: car.x, y: car.y });
+        hitStopUntil = Math.max(hitStopUntil, now + HITSTOP_SPLASH_MS); // idée 10
+        camera.shake(12); // idée 10 : le plouf secoue aussi, moins fort qu'un accrochage
         if (mode === 'mp' && net.connected) net.send({ t: 'splash' });
       } else {
         waterWarn = drink.wet > 0; // a wheel over the edge is still survivable
         const info = world.trackInfoAt(car.x, car.y);
-        if (isOffTrack(info)) car.applyOffRoad(dt); // grass/water slows the car down
+        if (isOffTrack(info)) car.applyOffRoad(sdt); // grass/water slows the car down
       }
 
       // Idée 1 : score style — des points s'accumulent tant que la queue glisse.
-      driftScore.update(car, dt);
+      driftScore.update(car, sdt);
       // Idée 2 : near-miss — frôler un obstacle sans le toucher → bonus + popup.
       if (Math.abs(car.speed) > 80) {
         for (const idx of nearMissHits(car, world.obstacles)) {
@@ -585,10 +598,10 @@ function frameBody(now, dt) {
         }
       }
       // Idée 5 : enregistre la trajectoire du record personnel pendant la course.
-      ghostRec.sample(dt, car);
+      ghostRec.sample(sdt, car);
       // Idée 8 : particules de vitesse (streaks radiaux + poussière hors-piste).
       const topU = (car.vehicle.stats && car.vehicle.stats.topSpeed) || 1;
-      speedFX.update(Math.abs(car.speed) / topU, surface !== 'track', dt, car.rearWheels());
+      speedFX.update(Math.abs(car.speed) / topU, surface !== 'track', sdt, car.rearWheels());
 
       // Rear-end shove: my nose in contact with another racer's tail pushes
       // them along the collision vector — the server relays it, they apply
@@ -608,10 +621,10 @@ function frameBody(now, dt) {
 
       // Solidity: eject our car out of any overlap with another car, so two
       // sprites can never ride on top of each other (see solidity.js).
-      resolveCarOverlap(car, remotes, now, dt);
+      resolveCarOverlap(car, remotes, now, sdt);
     }
 
-    gameState.update(dt, world); // timer, win check, crash -> reset countdown
+    gameState.update(sdt, world); // timer, win check, crash -> reset countdown
     lastS = world.trackInfoAt(car.x, car.y).s;
 
     if (mode === 'mp' && net.connected) {
