@@ -1,6 +1,7 @@
 // Tests des améliorations (update_amelioration.md, idées 1→10). Tout est pur /
 // headless : pas de navigateur, pas de canvas réel (mock Proxy pour l'aiguille).
 import { createWorld, pointAt } from '../src/world.js';
+import { GameState, State, MANUAL_RESPAWN_PENALTY } from '../src/gameState.js';
 import { Car } from '../src/car.js';
 import { VEHICLES } from '../src/vehicles.js';
 import { Remotes } from '../src/remotes.js';
@@ -446,6 +447,72 @@ console.log('\n-- vague 2 / idée 2 : réglages (volumes, shake, flash) --');
   tm.audio = { volume: 1 }; tm.volume = 1; tm._fadeTimer = null;
   tm.setVolume(40);
   ok(tm.volume === 0.4 && tm.audio.volume === 0.4, 'volume titre 40 % → audio.volume 0.4');
+}
+
+console.log('\n-- vague 2 / idée 6 : respawn manuel (+3 s) --');
+{
+  ok(MANUAL_RESPAWN_PENALTY === 3, 'pénalité = 3 s');
+
+  // Faux voiture : GameState ne touche que x/y/angle/respawnAt.
+  const fakeCar = () => ({
+    x: 0, y: 0, angle: 0,
+    respawnAt(pose) { this.x = pose.x; this.y = pose.y; this.angle = pose.angle; },
+  });
+  // Faux monde : pose arbitraire décalée de +1 en x — facile à vérifier.
+  const fakeWorld = { respawnAt: (x, y) => ({ x: x + 1, y, angle: 0 }) };
+
+  // Hors PLAYING : aucun respawn, aucune pénalité.
+  for (const st of [State.COUNTDOWN, State.CRASHED, State.FINISHED]) {
+    const gs = new GameState(fakeCar());
+    gs.state = st;
+    ok(gs.manualRespawn(fakeWorld) === null, `hors PLAYING (${st}) : pas de respawn`);
+    ok(gs.time === 0, `hors PLAYING (${st}) : chrono intact`);
+  }
+
+  // Monde sans respawnAt (défensif) : pas de pénalité gratuite.
+  const gsNoWorld = new GameState(fakeCar());
+  gsNoWorld.state = State.PLAYING;
+  ok(gsNoWorld.manualRespawn({}) === null, 'world sans respawnAt : rien ne bouge');
+  ok(gsNoWorld.time === 0, 'world sans respawnAt : chrono intact');
+
+  // PLAYING : respawn sur la pose + pénalité ; deux appuis = deux pénalités.
+  const gsPlay = new GameState(fakeCar());
+  gsPlay.state = State.PLAYING;
+  const pose = gsPlay.manualRespawn(fakeWorld);
+  ok(pose !== null && gsPlay.car.x === 1 && gsPlay.car.y === 0, 'PLAYING : voiture posée sur la pose retournée');
+  ok(gsPlay.time === MANUAL_RESPAWN_PENALTY, 'PLAYING : +3 s au chrono');
+  gsPlay.manualRespawn(fakeWorld);
+  ok(gsPlay.time === 2 * MANUAL_RESPAWN_PENALTY, 'deux appuis = deux pénalités');
+
+  // world.checkpoints : valeurs d'arc-length triées (grille + limites de sections).
+  const cps = world.checkpoints;
+  ok(Array.isArray(cps) && cps.length >= 2 && cps.every((c, i) => i === 0 || c > cps[i - 1]),
+    'world.checkpoints : valeurs d\'arc triées et croissantes');
+
+  // Critère « jamais plus loin que le dernier checkpoint franchi » : sur le vrai
+  // monde (seed 0), une voiture entre cps[0] et cps[1] repart de cps[0] — pas
+  // du suivant. cps[0] = 1200 (grille ; bornes de sections à 2900/4300/6800).
+  const sCar = (cps[0] + cps[1]) / 2; // strictement entre deux checkpoints
+  const pCar = pointAt(world.cl, sCar);
+  const pExpect = pointAt(world.cl, cps[0]);
+  const gsReal = new GameState(fakeCar());
+  gsReal.state = State.PLAYING;
+  gsReal.car.x = pCar.x;
+  gsReal.car.y = pCar.y;
+  const pR = gsReal.manualRespawn(world);
+  ok(!!pR && pR.x === pExpect.x && pR.y === pExpect.y && pR.angle === pExpect.angle,
+    'intégration : retour au dernier checkpoint franchi (jamais au-delà)');
+  ok(gsReal.car.x === pExpect.x && gsReal.car.y === pExpect.y, 'intégration : voiture posée sur le checkpoint');
+  ok(gsReal.time === MANUAL_RESPAWN_PENALTY, 'intégration : +3 s au chrono');
+
+  // Avant le premier checkpoint (s=30 < 1200) : retour au point de spawn, pénalité comprise.
+  const pStart = world.carStart();
+  const gsFirst = new GameState(fakeCar());
+  gsFirst.state = State.PLAYING;
+  gsFirst.car.x = pStart.x;
+  gsFirst.car.y = pStart.y;
+  const pF = gsFirst.manualRespawn(world);
+  ok(!!pF && pF.x === pStart.x && pF.y === pStart.y, 'avant le premier checkpoint : retour au point de spawn');
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);

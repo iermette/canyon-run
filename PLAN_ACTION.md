@@ -122,12 +122,25 @@ garage ET menu pause.
 opposites sont immergés), sans sortie. Une touche en course → retour au dernier checkpoint avec
 pénalité de temps (+3 s). `gameState` suit déjà les checkpoints pour le respawn crash.
 
-- [ ] Fichiers : `src/main.js` (touche + pénalité), `src/gameState.js` (lastCheckpoint),
+- [x] Fichiers : `src/main.js` (touche + pénalité), `src/gameState.js` (lastCheckpoint),
   `src/car.js`/`src/world.js` (`respawnAt` existants).
-- [ ] Étapes : touche (ex. KeyR) pendant `racing` → `world.respawnAt` dernier checkpoint →
+- [x] Étapes : touche (ex. KeyR) pendant `racing` → `world.respawnAt` dernier checkpoint →
   `car.respawnAt(pose)` → ajouter +3 s au chrono (pénalité), petit feedback (popup « +3 s »).
-- [ ] Critère : respawn au dernier checkpoint passed (jamais plus loin) ; chrono += 3 s.
-- [ ] Test : `tests/improvements.mjs` — section respawn manuel.
+- [x] Critère : respawn au dernier checkpoint passed (jamais plus loin) ; chrono += 3 s.
+- [x] Test : `tests/improvements.mjs` — section respawn manuel.
+
+> **Livrée.** `GameState.manualRespawn(world)` — méthode pure sur l'état de jeu (même motif que
+> `Pause`/`SettingsMenu`) : hors PLAYING → null (en crash, respawn auto après délai ; à l'arrivée,
+> R = rejouer) ; sinon `world.respawnAt(car.x, car.y)` (déjà existant : dernier checkpoint franchi
+> en valeur d'arc, jamais au-delà ; avant le premier → point de spawn), pose appliquée via
+> `car.respawnAt`, +`MANUAL_RESPAWN_PENALTY` (3 s) au chrono, pose retournée pour le feedback.
+> `world.checkpoints` exposé par les deux builders (valeurs d'arc triées) — la surface que consomme
+> `respawnAt` devient testable. Câblage : `KeyR` dans la branche course, gardé par
+> `state === PLAYING` (FINISHED/circuit consomment la clé ailleurs), popup « +3 s CHECKPOINT » à la
+> pose, hint HUD garage mis à jour. Tests : 17 vérifications vertes (pénalité, gardes par état,
+> monde sans respawnAt, pose + chrono, double appui, checkpoints triés, intégration vrai monde
+> seed 0 — retour au dernier checkpoint jamais au-delà, avant le premier → spawn) + suite complète
+> `smoke: OK`.
 
 ## Idée 3 — Minimap + flèche de retour
 

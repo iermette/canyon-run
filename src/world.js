@@ -488,7 +488,7 @@ function buildClassicWorld(opts) {
   ];
 
   return {
-    seed: 0, cl, sections, chunks, obstacles, water, tunnelCenter, trees,
+    seed: 0, cl, sections, chunks, obstacles, water, tunnelCenter, trees, checkpoints,
     biome: null, config: null,
     finishS: FINISH_S, startLineS: opts.startLineS ?? START_LINE_S,
 
@@ -556,7 +556,7 @@ function buildGeneratedWorld(seed, opts) {
   const trees = makeDecor(cl, sections, water, rnd, worldDecorDensity(opts), config ? config.biomes : null);
 
   return {
-    seed, cl, sections, chunks, obstacles, water, tunnelCenter, trees,
+    seed, cl, sections, chunks, obstacles, water, tunnelCenter, trees, checkpoints,
     biome: config ? config.biomes : null,
     ranges,
     config,

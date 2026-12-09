@@ -14,6 +14,10 @@ const SINK_SECONDS = 1.2;      // how long the car takes to slip under
 const COUNTDOWN_SECONDS = 5;   // pre-race checkered countdown
 const GO_FLASH = 0.9;          // seconds "GO!" stays on screen after the light turns green
 
+// Idée 6 : respawn manuel (KeyR pendant PLAYING) — retour au dernier checkpoint
+// franchi, au prix de MANUAL_RESPAWN_PENALTY secondes ajoutées au chrono.
+export const MANUAL_RESPAWN_PENALTY = 3;
+
 export class GameState {
   constructor(car) {
     this.car = car;
@@ -66,6 +70,20 @@ export class GameState {
     this.fx = kind === 'splash' ? new Splash(point.x, point.y) : null;
   }
 
+  // Idée 6 : respawn manuel — le joueur est bloqué hors piste (pas de crash) et
+  // appuie sur R : retour au dernier checkpoint franchi (world.respawnAt garantit
+  // de ne jamais repartir plus loin que le dernier passé ; avant le premier →
+  // point de spawn). Coût : MANUAL_RESPAWN_PENALTY s ajoutées au chrono. Ne fait
+  // rien hors PLAYING (en crash : respawn auto après délai ; à l'arrivée : R = rejouer).
+  manualRespawn(world) {
+    if (this.state !== State.PLAYING) return null;
+    const pose = world.respawnAt ? world.respawnAt(this.car.x, this.car.y) : null;
+    if (!pose) return null;
+    this.car.respawnAt(pose);
+    this.time += MANUAL_RESPAWN_PENALTY;
+    return pose;
+  }
+
   finish() {
     this.state = State.FINISHED;
   }
@@ -110,7 +128,7 @@ export class GameState {
     const lines = [
       ...(touchMode ? [] : [
         'Commandes : W/Haut gaz · S/Bas freiner-reculer',
-        'A/D ou Gauche/Droite diriger · Espace turbo · F NOS · X/C/V phares · N nouvelle piste · T classique · G garage',
+        'A/D ou Gauche/Droite diriger · Espace turbo · F NOS · X/C/V phares · R retour checkpoint (+3 s) · N nouvelle piste · T classique · G garage',
       ]),
       `TEMPS ${this.time.toFixed(1)}s   SECTION ${sectionName}${trackLabel ? `   PISTE ${trackLabel}` : ''}${vehicleLabel ? `   VOITURE ${vehicleLabel}` : ''}${posLabel ? `   ${posLabel}` : ''}`, 
     ];

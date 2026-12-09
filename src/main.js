@@ -5,7 +5,7 @@ import { Camera } from './camera.js';
 import { Input } from './input.js';
 import { TouchControls } from './touch.js';
 import { getHitObstacle, isOffTrack, waterContact, nearMissHits } from './collision.js';
-import { GameState, State } from './gameState.js';
+import { GameState, State, MANUAL_RESPAWN_PENALTY } from './gameState.js';
 import { chaseTarget } from './turbo.js';
 import { contactBump, PUSHER_SLOWDOWN, vehicleById } from './bump.js';
 import { resolveCarOverlap } from './solidity.js';
@@ -580,6 +580,13 @@ function frameBody(now, dt) {
     // fires, so it's only safe on a straight. Player's call, no refusal.
     if (gameState.state === State.PLAYING && input.wasPressed('KeyF') && car.nos.activate()) camera.shake(12); // idée 7 : l'injection NOS secoue le monde
     if (gameState.state === State.PLAYING) {
+      // Idée 6 : respawn manuel — R en course (pendant PLAYING) : retour au
+      // dernier checkpoint franchi, +3 s au chrono, popup de feedback. La clé est
+      // libre ici : FINISHED (rejouer) et circuit (éditer) la consomment ailleurs.
+      if (input.wasPressed('KeyR')) {
+        const pose = gameState.manualRespawn(world);
+        if (pose) popups.push({ x: pose.x, y: pose.y - 30, text: `+${MANUAL_RESPAWN_PENALTY} s CHECKPOINT`, until: now + 900 });
+      }
       // Turbo: hold Space while a car is ahead on the track; it cuts off
       // when our nose comes level with theirs (chaseTarget goes null).
       const chase = chaseTarget(world, car, remotes, now);
