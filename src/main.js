@@ -26,6 +26,7 @@ import { GhostRecorder, ghostPoseAt, GhostStore } from './ghost.js';  // idée 5
 import { SpeedFX } from './speedfx.js';                               // idée 8 : particules de vitesse
 import { fadeAlpha } from './utils.js';                                // idée 10 : fondu de transition
 import { Pause } from './pause.js';                                     // idée 1 : pause (Échap/P) — machine à états testable
+import { SettingsStore, SettingsMenu } from './settings.js';           // idée 2 : réglages — volumes, shake, flash (persistance localStorage)
 import { EngineAudio, CountdownRevs } from './engineaudio.js';           // bruit moteur calé sur le régime + réving sur place
 import { soundFor } from './engineSounds.js';                           // mapping véhicule → enregistrement d'échappement
 
@@ -313,6 +314,13 @@ let goFlashUntil = 0;                     // idée 7 : flash ambré au GO (horlo
 let prevTurboOn = false;                   // idée 7 : déclenche le shake à l'activation turbo
 let hitStopUntil = 0;                      // idée 10 : gel simulé à l'impact (horloge rAF)
 const pause = new Pause();                   // idée 1 : menu pause (Échap/P) — fige la sim pendant la course
+// Idée 2 : réglages — volumes moteur/thème, shake caméra, flash GO (accessibilité,
+// WCAG 2.3.1). Persistance localStorage ; le menu est un modal ouvert depuis le
+// garage ou la pause (KeyO), pas une phase — la machine à phases reste intacte.
+const settings = new SettingsStore(typeof localStorage !== 'undefined' ? localStorage : null);
+const settingsMenu = new SettingsMenu(settings); // curseur du menu — logique pure, testable
+let settingsOpen = false;                        // modal ouvert ?
+applySettings();                                 // appliquer les valeurs persistées dès le démarrage
 let draftActive = false;                   // idée 3 : aspiration active cette frame
 const nearMissSeen = new Map();             // idée 2 : index d'obstacle -> dernier bonus (ms)
 const popups = [];                          // idée 2 : textes "+150 FRÔLÉ" flottants (espace monde)
@@ -330,6 +338,7 @@ tryConnect();
 // listener doubles as the tap surface — there is no keyboard there.
 canvas.addEventListener('click', (e) => {
   tryLandscapeFullscreen();
+  if (settingsOpen) return; // idée 2 : le modal réglages intercepte — aucun clic ne passe dessous
   if (touch.consumeDrag()) return; // a list drag-scroll just ended — not a tap
   if (phase === 'intro') { introGesture(); return; }
   if (phase === 'scoring') { net.send({ t: 'next' }); return; } // "Suivant": back to the menu
@@ -495,13 +504,19 @@ function frameBody(now, dt) {
   // pour ne pas la propager à la manche suivante.
   pause.guard(phase); // anti-fuite : la pause ne survit pas hors de 'racing'
   const escP = input.wasPressed('Escape') || input.wasPressed('KeyP');
-  if (pause.on) {
+  if (settingsOpen) {
+    // Idée 2 : le menu réglages a la main — il consomme la navigation lui-même ;
+    // Échap (ou ENTRÉE sur RETOUR) ferme le modal. La pause, si elle était là, reste.
+    if (settingsMenu.update(input) === 'back') { settingsOpen = false; applySettings(); }
+  } else if (pause.on) {
     if (pause.resume(escP)) { /* reprendre */ }
     else if (input.wasPressed('KeyG')) { // quitter : solo → garage, mp → abandon de la manche
       if (mode === 'mp' && net.connected) net.send({ t: 'quit' });
       pause.reset();
       toGarage();
-    }
+    } else if (input.wasPressed('KeyO')) { settingsOpen = true; settingsMenu.reset(); } // idée 2 : options depuis la pause
+  } else if (input.wasPressed('KeyO') && (phase === 'garage' || phase === 'circuit')) {
+    settingsOpen = true; settingsMenu.reset(); // idée 2 : options depuis le picker
   } else if (pause.hold(phase, gameState.state === State.PLAYING, escP)) {
     engineAudio.silence(); // couper le moteur pendant la pause
   }
@@ -510,6 +525,9 @@ function frameBody(now, dt) {
   currentEvent = eventForSeed(world.seed);
   // Idées 7+10 : détection de changement de phase → flash/shake au GO + fondu.
   if (phase !== lastPhase) {
+    // Idée 2 : la phase a changé sous le modal (départ MP serveur, fin de manche) —
+    // on le referme : il ne vit que depuis garage/circuit, ou une pause en course.
+    if (settingsOpen && phase !== 'garage' && phase !== 'circuit') settingsOpen = false;
     if (phase === 'racing') { goFlashUntil = now + GO_FLASH_MS; camera.shake(16); }
     if (phase === 'countdown') countdownRevs.reset(); // nouveau décompte : régime au ralenti
     if (phase !== 'countdown' && phase !== 'racing') engineAudio.silence(); // garage/menu/tableau : plus de moteur
@@ -517,7 +535,9 @@ function frameBody(now, dt) {
     phaseChangedAt = now;
   }
   // ---- update ----
-  if (phase === 'intro') {
+  if (settingsOpen) {
+    // idée 2 : le modal réglages a la main — aucune autre mise à jour de phase ce tour-ci
+  } else if (phase === 'intro') {
     if (input.pressed.size > 0) introGesture(); // any key skips the intro
   } else if (phase === 'garage') {
     // The name screen borrows the phone's soft keyboard via a hidden input; once
@@ -773,6 +793,8 @@ function frameBody(now, dt) {
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
   }
+  // Idée 2 : menu réglages — au-dessus de tout (garage, pause, scène gelée).
+  if (settingsOpen) drawSettingsOverlay(ctx, w, h, settingsMenu, now);
 }
 
 // ---- improvement backlog overlays (update_amelioration.md) ----------------------------
@@ -810,10 +832,20 @@ function drawPopups(ctx, now) {
 }
 
 // Idée 7 : flash ambré au GO — s'estompe sur GO_FLASH_MS.
+// Idée 2 : appliquer les réglages persistés aux systèmes vivants (caméra, audio).
+// Appelée au démarrage et à chaque fermeture du menu. shakeScale/flashScale vivent
+// dans settings (lus par camera.js et drawGoFlash) ; les volumes vont aux AudioNodes.
+function applySettings() {
+  camera.setShakeScale(settings.get('shakeScale'));
+  engineAudio.setVolume(settings.get('engineVolume'));
+  titleMusic.setVolume(settings.get('titleVolume'));
+}
+
 function drawGoFlash(ctx, w, h, until, now) {
   const t = Math.max(0, (until - now) / GO_FLASH_MS); // 1 → 0
   ctx.save();
-  ctx.fillStyle = `rgba(245,166,35,${(0.38 * t).toFixed(3)})`;
+  // Idée 2 : flashScale réduit le flash (accessibilité, WCAG 2.3.1 — 0 % = pas de flash).
+  ctx.fillStyle = `rgba(245,166,35,${(0.38 * t * settings.get('flashScale') / 100).toFixed(3)})`;
   ctx.fillRect(0, 0, w, h);
   ctx.restore();
 }
@@ -895,6 +927,73 @@ function drawPauseOverlay(ctx, w, h, now) {
     ctx.font = `bold ${fs}px "Courier New", monospace`;
     ctx.fillText('QUITTER VERS LE GARAGE  —  G', w / 2, y);
   }
+  // Idée 2 : entrée vers les réglages depuis la pause.
+  y += lineH * 1.3;
+  ctx.fillStyle = '#8fa3bf';
+  ctx.font = `bold ${Math.round(fs * 0.85)}px "Courier New", monospace`;
+  ctx.fillText('OPTIONS  —  O', w / 2, y);
+  ctx.restore();
+}
+
+// Idée 2 : overlay du menu réglages — même style que la pause (voile sombre, Courier
+// New, ambré). Navigation : ↑ ↓ lignes, ← → valeurs, Échap (ou ENTRÉE sur RETOUR)
+// pour fermer. Les valeurs sont appliquées à la sortie (applySettings).
+function drawSettingsOverlay(ctx, w, h, menu, now) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(6,8,12,0.86)';
+  ctx.fillRect(0, 0, w, h);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  // Titre « OPTIONS » — accent ambré du jeu, contour noir pour la lisibilité.
+  const ts = Math.min(w * 0.11, h * 0.13, 56);
+  ctx.font = `bold ${ts}px "Courier New", monospace`;
+  ctx.lineWidth = Math.max(2, ts * 0.05);
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+  ctx.strokeText('OPTIONS', w / 2, h * 0.16);
+  ctx.fillStyle = '#f5a623';
+  ctx.fillText('OPTIONS', w / 2, h * 0.16);
+  // Lignes : label à gauche du centre, valeur à droite ; la ligne sélectionnée
+  // pulse en ambré avec des flèches ← → aux extrémités.
+  const rows = menu.rows();
+  const lineH = Math.max(30, h * 0.075);
+  const fs = Math.max(13, Math.min(w * 0.028, h * 0.034));
+  const colGap = Math.min(w * 0.08, 40); // écart entre les deux colonnes
+  let y = h * 0.34;
+  rows.forEach((row, i) => {
+    const sel = i === menu.cursor;
+    ctx.font = `bold ${fs}px "Courier New", monospace`;
+    ctx.globalAlpha = sel ? 0.62 + 0.38 * Math.sin(now / 300) : 1;
+    // label — right-aligned juste à gauche du centre
+    ctx.textAlign = 'right';
+    ctx.fillStyle = sel ? '#ffd23e' : '#cfd6e6';
+    ctx.fillText(row.label, w / 2 - colGap / 2, y);
+    // valeur — left-aligned juste à droite du centre
+    ctx.textAlign = 'left';
+    ctx.fillStyle = sel ? '#ffd23e' : '#8fa3bf';
+    ctx.fillText(row.value, w / 2 + colGap / 2, y);
+    if (sel) {
+      // flèches de réglage aux deux extrémités de la ligne (font inchangée depuis le fillText)
+      ctx.fillStyle = '#f5a623';
+      ctx.textAlign = 'right';
+      ctx.fillText('◂', w / 2 - colGap / 2 - ctx.measureText(row.label).width - 12, y);
+      ctx.textAlign = 'left';
+      ctx.fillText('▸', w / 2 + colGap / 2 + ctx.measureText(row.value).width + 12, y);
+    }
+    ctx.globalAlpha = 1;
+    y += lineH;
+  });
+  // Pied : navigation + retour (pulse ambré, même motif que la reprise en pause).
+  y += lineH * 0.5;
+  ctx.textAlign = 'center';
+  ctx.font = `bold ${Math.round(fs * 0.85)}px "Courier New", monospace`;
+  ctx.fillStyle = '#8fa3bf';
+  ctx.fillText('↑ ↓ lignes · ← → valeurs', w / 2, y);
+  y += lineH * 1.2;
+  ctx.globalAlpha = 0.62 + 0.38 * Math.sin(now / 300);
+  ctx.fillStyle = '#ffd23e';
+  ctx.fillText('RETOUR  —  Échap', w / 2, y);
+  ctx.globalAlpha = 1;
   ctx.restore();
 }
 

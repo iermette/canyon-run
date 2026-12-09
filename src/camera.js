@@ -28,6 +28,8 @@ export class Camera {
     this.mobileZoom = 1;
     // Idea 7: screen shake — decays exponentially after a kick.
     this.shakeAmt = 0;
+    // Idée 2 (réglages) : multiplicateur global du shake (0..1, défaut 1).
+    this.shakeScale = 1;
     // Idée 10 : horloge du shake + phases tirées au sort à chaque kick.
     this.shakeTime = 0;
     this._phases = SHAKE_FREQS.flat().map(() => Math.random() * Math.PI * 2);
@@ -36,6 +38,14 @@ export class Camera {
   // Called from main.js resize(): zoom out a touch on phones/tablets.
   setMobileZoom(z) {
     this.mobileZoom = z > 0 ? z : 1;
+  }
+
+  // Idée 2 (réglages) : intensité du shake en % (0..100, défaut 100).
+  // 0 = plus aucun shake — le résiduel est aussi remis à zéro pour un retour
+  // immédiat au lieu d'attendre la fin de la décroissance.
+  setShakeScale(pct) {
+    this.shakeScale = Math.max(0, Math.min(100, Number(pct) || 0)) / 100;
+    if (this.shakeScale === 0) this.shakeAmt = 0;
   }
 
   snapTo(x, y) {
@@ -49,7 +59,8 @@ export class Camera {
   // Idée 10 : un kick qui remonte le shake tire de nouvelles phases — deux
   // impacts ne secouent jamais de la même façon.
   shake(amp) {
-    const next = Math.min(SHAKE_MAX, Math.max(this.shakeAmt, amp));
+    const scaled = amp * this.shakeScale; // idée 2 : le réglage scale le kick
+    const next = Math.min(SHAKE_MAX, Math.max(this.shakeAmt, scaled));
     if (next > this.shakeAmt) {
       this._phases = this._phases.map(() => Math.random() * Math.PI * 2);
     }

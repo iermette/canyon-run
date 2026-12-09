@@ -94,13 +94,27 @@ d'abandonner la manche (KeyG existe déjà mais est invisible).
 (exigence accessibilité game-feel, WCAG 2.3.1). Persistance localStorage. Atteignable depuis
 garage ET menu pause.
 
-- [ ] Fichiers : nouveau `src/settings.js` (load/save localStorage + valeurs par défaut) ;
+- [x] Fichiers : nouveau `src/settings.js` (load/save localStorage + valeurs par défaut) ;
   `src/main.js` (phase/overlay settings + application shake/flash/volume) ; `src/garage.js`
   (entrée menu) ; brancher `camera.shake`/flash sur le multiplicateur.
-- [ ] Étapes : module settings ; overlay navigable (monter/descendre/choisir) ; appliquer
+- [x] Étapes : module settings ; overlay navigable (monter/descendre/choisir) ; appliquer
   `shakeScale` au trauma caméra, `flashScale` aux flashs, volumes aux AudioNodes.
-- [ ] Critère : shake à 0 % = plus desecousse ; persiste après rechargement ; accessible garage+pause.
-- [ ] Test : `tests/improvements.mjs` — section settings (round-trip localStorage, shakeScale appliqué).
+- [x] Critère : shake à 0 % = plus desecousse ; persiste après rechargement ; accessible garage+pause.
+- [x] Test : `tests/improvements.mjs` — section settings (round-trip localStorage, shakeScale appliqué).
+
+> **Livrée.** Store `SettingsStore` plat (pourcentages 0–100, clé `canyon.settings.v1`, stockage
+> injectable — `null` en test headless), JSON + clamp, JSON corrompu → défauts, save à chaque set.
+> Modèle pur `SettingsMenu` (curseur, ←/→ = ±10 %, Échap/Entrée → fermeture, `rows()` pour le
+> rendu) — testable sans canvas, même motif que `Pause`/`mapGamepad`. `settingsOpen` est un
+> booléen, pas une phase : la machine à phases reste intacte ; le modal ne vit que depuis
+> garage/circuit ou une pause en course (garde au changement de phase), il intercepte les clics
+> (rien ne passe dessous) et prend la main sur la frame (pas d'autre update de phase ce tour-ci).
+> `applySettings()` au démarrage et à chaque fermeture : `camera.setShakeScale` (scale le kick,
+> 0 % = plus de shake + résiduel effacé aussitôt), `engineAudio.setVolume` /
+> `titleMusic.setVolume` (0–100 % → volumeScale), `flashScale` scale le flash GO (WCAG 2.3.1).
+> Entrée : `KeyO` (libre), annoncé dans le hint du garage ; depuis la pause, le modal s'ouvre
+> sans relever la pause (sim toujours gelée à la fermeture). Manette : le menu consomme le même
+> front `wasPressed` (A = Entrée ferme). 32 vérifications vertes + suite complète `smoke: OK`.
 
 ## Idée 6 — Respawn manuel au dernier checkpoint (+3 s)
 

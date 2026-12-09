@@ -16,6 +16,8 @@ import { fadeAlpha } from '../src/utils.js';
 import { CountdownRevs, EngineAudio, REV_IDLE, REV_CEIL } from '../src/engineaudio.js';
 import { Input, mapGamepad } from '../src/input.js';
 import { Pause } from '../src/pause.js';
+import { TitleMusic } from '../src/titlemusic.js';
+import { SettingsStore, SettingsMenu, SETTINGS_ITEMS, SETTINGS_STEP } from '../src/settings.js';
 
 let fails = 0;
 function ok(cond, msg) {
@@ -355,6 +357,95 @@ console.log('\n-- vague 2 / idée 1 : pause (Échap/P) --');
   q.guard('ending');
   q.reset();
   ok(q.on === false && q.steps === true, 'manche suivante : jamais en pause (reset + guard)');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n-- vague 2 / idée 2 : réglages (volumes, shake, flash) --');
+{
+  // Fake localStorage : Map + getItem/setItem.
+  const fakeStorage = () => {
+    const m = new Map();
+    return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) };
+  };
+
+  // Store : défauts, clamp, persistance, JSON corrompu, storage null (headless).
+  const s = new SettingsStore(fakeStorage());
+  ok(s.get('titleVolume') === 100 && s.get('engineVolume') === 100 && s.get('shakeScale') === 100 && s.get('flashScale') === 100,
+    'défauts à 100 %');
+  s.set('engineVolume', 40);
+  ok(s.get('engineVolume') === 40, 'set écrit la valeur');
+  s.set('shakeScale', 150); ok(s.get('shakeScale') === 100, 'clamp haut à 100');
+  s.set('shakeScale', -20); ok(s.get('shakeScale') === 0, 'clamp bas à 0');
+  s.set('flashScale', 'poubelle'); ok(s.get('flashScale') === 0, 'valeur poubelle → 0');
+  s.set('inconnu', 50); ok(!('inconnu' in s.values), 'clé inconnue ignorée');
+  const st = fakeStorage();
+  new SettingsStore(st).set('titleVolume', 30);
+  const s3 = new SettingsStore(st);
+  ok(s3.get('titleVolume') === 30 && s3.get('engineVolume') === 100, 'persistance : un nouveau store relit le même stockage');
+  const bad = { getItem: () => '{pas du json', setItem: () => {} };
+  ok(new SettingsStore(bad).get('shakeScale') === 100, 'JSON corrompu → défauts');
+  const s4 = new SettingsStore(null);
+  s4.set('engineVolume', 10);
+  ok(s4.get('engineVolume') === 10, 'storage null (headless) : pas de crash, valeur en mémoire');
+
+  // adjust : ±SETTINGS_STEP par appel, borné 0..100.
+  const s5 = new SettingsStore(null);
+  s5.set('flashScale', 50);
+  s5.adjust('flashScale', 1); ok(s5.get('flashScale') === 50 + SETTINGS_STEP, `adjust +1 → +${SETTINGS_STEP} %`);
+  s5.adjust('flashScale', -1); ok(s5.get('flashScale') === 50, 'adjust −1 → retour');
+  s5.set('flashScale', 0); s5.adjust('flashScale', -1);
+  ok(s5.get('flashScale') === 0, 'adjust borné à 0');
+
+  // Menu : curseur, rows(), update() avec un input factice.
+  const menu = new SettingsMenu(s5);
+  s5.set('engineVolume', 50);
+  ok(menu.cursor === 0 && menu.item.key === 'titleVolume', 'curseur démarre sur le premier item');
+  menu.move(1); menu.move(1);
+  ok(menu.item.key === 'shakeScale', 'move vers le bas');
+  menu.move(-1); menu.move(-1); menu.move(-1);
+  ok(menu.item.key === 'flashScale', 'move vers le haut enveloppe vers le dernier');
+  const rows = menu.rows();
+  ok(rows.length === SETTINGS_ITEMS.length && rows[0].label === 'Volume musique' && rows[0].value === '100%',
+    'rows() : labels + valeurs formatées en %');
+  const fake = (codes) => ({ wasPressed: (c) => codes.includes(c) });
+  menu.cursor = 0;
+  ok(menu.update(fake([])) === null, 'aucune touche → null');
+  menu.update(fake(['ArrowDown']));
+  ok(menu.cursor === 1, 'ArrowDown déplace le curseur');
+  menu.update(fake(['ArrowRight']));
+  ok(s5.get('engineVolume') === 50 + SETTINGS_STEP, 'ArrowRight règle la valeur sous le curseur');
+  menu.update(fake(['ArrowLeft']));
+  ok(s5.get('engineVolume') === 50, 'ArrowLeft → −1 pas');
+  ok(menu.update(fake(['Escape'])) === 'back', 'Escape → back');
+  ok(menu.update(fake(['Enter'])) === 'back', 'Enter (A manette) → back');
+  const inert = new SettingsMenu();
+  inert.update(fake(['ArrowRight']));
+  ok(inert.value() === null, 'menu sans store → value() null, pas de crash');
+
+  // Caméra : le shakeScale scale le kick ; 0 = plus de shake + résiduel effacé.
+  const cam = new Camera();
+  cam.shake(16);
+  ok(cam.shakeAmt === 16, 'shakeScale 100 par défaut : kick entier');
+  cam.setShakeScale(50);
+  cam.shakeAmt = 0;
+  cam.shake(16);
+  ok(cam.shakeAmt === 8, 'shakeScale 50 % : kick divisé par deux');
+  cam.setShakeScale(0);
+  ok(cam.shakeAmt === 0, 'shakeScale 0 : résiduel effacé aussitôt');
+  cam.shake(16);
+  ok(cam.shakeAmt === 0, 'shakeScale 0 : plus aucun shake');
+
+  // Audio moteur : setVolume % → volumeScale 0..1, clampé (constructeur headless-safe).
+  const ea = new EngineAudio();
+  ea.setVolume(50); ok(ea.volumeScale === 0.5, 'volume moteur 50 % → scale 0.5');
+  ea.setVolume(0); ok(ea.volumeScale === 0, 'volume moteur 0 → silence');
+  ea.setVolume(150); ok(ea.volumeScale === 1, 'volume moteur clampé à 100 %');
+  ea.setVolume('poubelle'); ok(ea.volumeScale === 0, 'volume moteur poubelle → 0');
+  // Musique titre : même logique sans DOM (prototype + faux nœud audio).
+  const tm = Object.create(TitleMusic.prototype);
+  tm.audio = { volume: 1 }; tm.volume = 1; tm._fadeTimer = null;
+  tm.setVolume(40);
+  ok(tm.volume === 0.4 && tm.audio.volume === 0.4, 'volume titre 40 % → audio.volume 0.4');
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);

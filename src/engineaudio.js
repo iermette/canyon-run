@@ -48,6 +48,7 @@ export class EngineAudio {
     this.voiceSrc = null;    // AudioBufferSourceNode for the real recording
     this.voiceGain = null;   // gain node for the voice layer
     this.synthBus = null;    // gain node gating ALL synthesis (osc + loop sample)
+    this.volumeScale = 1;    // idée 2 (réglages) : multiplicateur de volume moteur
   }
 
   // Must be called synchronously inside a user gesture (first key/click).
@@ -202,7 +203,7 @@ export class EngineAudio {
       this.osc2.frequency.setTargetAtTime(f / 2, t, 0.03);
       // Brighter + louder under load; the lowpass opens with revs so top-end screams.
       this.filter.frequency.setTargetAtTime(Math.min(11000, 250 + f * (8 + 14 * load)), t, 0.05);
-      const vol = 0.03 + 0.15 * load; // idle is a murmur, full throttle roars
+      const vol = (0.03 + 0.15 * load) * this.volumeScale; // idle is a murmur, full throttle roars — idée 2 : scale du réglage
       this.master.gain.setTargetAtTime(vol, t, 0.06);
       if (this.sampleSrc) {
         // Cœur du principe TMRpcm : la vitesse de lecture du WAV EST le régime.
@@ -210,6 +211,12 @@ export class EngineAudio {
         this.sampleSrc.playbackRate.setTargetAtTime(rate, t, 0.03);
       }
     } catch { /* device went away mid-race: stay silent */ }
+  }
+
+  // Idée 2 (réglages) : volume moteur en % (0..100, défaut 100). Le gain est
+  // réappliqué au prochain setRpm — la course l'appelle chaque frame.
+  setVolume(pct) {
+    this.volumeScale = Math.max(0, Math.min(100, Number(pct) || 0)) / 100;
   }
 
   // Fade the engine out when leaving the race phases (garage/menu/scoreboard).

@@ -17,6 +17,7 @@ export class TitleMusic {
     this.blocked = false;            // autoplay refused: first gesture must unlock
     this._fails = 0;                 // give up after repeated failures (no audio device?)
     this._fadeTimer = null;
+    this.volume = 1;                 // idée 2 (réglages) : volume de base 0..1, posé par setVolume
   }
 
   // Attempt playback. Resolves true when audible, false when the browser refuses
@@ -33,6 +34,14 @@ export class TitleMusic {
   // True while the first gesture should enable sound instead of dismissing.
   canUnlock() { return !this.playing && this._fails < 2; }
 
+  // Idée 2 (réglages) : volume musique en % (0..100, défaut 100). Appliqué
+  // aussitôt si la lecture tourne (pas de fondu en cours) ; le fondu de stop()
+  // restaure this.volume à la fin.
+  setVolume(pct) {
+    this.volume = Math.max(0, Math.min(100, Number(pct) || 0)) / 100;
+    if (this._fadeTimer === null) this.audio.volume = this.volume;
+  }
+
   // Fade out over fadeMs, then pause — called when leaving the title screen.
   stop(fadeMs = 900) {
     if (this._fadeTimer !== null) clearInterval(this._fadeTimer);
@@ -48,7 +57,7 @@ export class TitleMusic {
         this._fadeTimer = null;
         a.pause();
         a.currentTime = 0;
-        a.volume = v0; // restore for the next visit
+        a.volume = this.volume; // restore la base (idée 2) pour la prochaine visite
       }
     }, 50);
   }

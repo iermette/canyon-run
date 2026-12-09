@@ -1009,8 +1009,8 @@ export class Garage {
     const hint = this.mode === 'mp'
       ? (confirmLeft > 0
           ? `${confirmLeft}s pour valider ta voiture · partage ${this.shareUrl}`
-          : (narrow ? `tape VALIDER MA VOITURE · partage ${this.shareUrl}` : `↑ ↓ liste · tape pour rechercher · clique la carte pour filtrer · ENTRÉE valide ta voiture     ·     partage ${this.shareUrl}`))
-      : (narrow ? 'tape pour rechercher · tape pour lancer' : '↑ ↓ liste · tape pour rechercher · clique la carte pour filtrer · ENTRÉE pour lancer');
+          : (narrow ? `tape VALIDER MA VOITURE · partage ${this.shareUrl}` : `↑ ↓ liste · tape pour rechercher · clique la carte pour filtrer · ENTRÉE valide ta voiture · O options     ·     partage ${this.shareUrl}`))
+      : (narrow ? 'tape pour rechercher · tape pour lancer' : '↑ ↓ liste · tape pour rechercher · clique la carte pour filtrer · ENTRÉE pour lancer · O options');
     ctx.fillText(hint, w / 2, by + btnH + hintH / 2 + 4);
   }
 
