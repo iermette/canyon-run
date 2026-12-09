@@ -1,4 +1,5 @@
 // Idée 2 (réglages) : valeurs persistées + modèle de menu pur.
+import { RepeatTracker, holdSteps } from './repeat.js';
 // Le store suit le motif de RecordsStore : stockage injectable (localStorage
 // dans le navigateur, null en test headless), JSON + clamp, save à chaque set.
 // Toutes les valeurs sont des pourcentages 0..100. shakeScale = 0 supprime le
@@ -60,6 +61,11 @@ export class SettingsMenu {
   constructor(store = null) {
     this.store = store;
     this.cursor = 0;
+    // M2 : auto-répétition — curseur (↑/↓) et valeur (←/→).
+    this._repCursorUp = new RepeatTracker();
+    this._repCursorDown = new RepeatTracker();
+    this._repAdjustL = new RepeatTracker();
+    this._repAdjustR = new RepeatTracker();
   }
 
   reset() { this.cursor = 0; }
@@ -68,7 +74,8 @@ export class SettingsMenu {
 
   move(dy) {
     const n = SETTINGS_ITEMS.length;
-    this.cursor = (this.cursor + dy + n) % n;
+    // Formule robuste : dy peut dépasser ±n (burst de repeat) sans modulo négatif.
+    this.cursor = ((this.cursor + dy) % n + n) % n;
   }
 
   adjust(dir) {
@@ -85,11 +92,17 @@ export class SettingsMenu {
 
   // Une frame de navigation : ↑ ↓ déplacent le curseur, ← → règlent la valeur de
   // l'item sous le curseur, Échap (ou ENTRÉE — confirmation manette A) ferme.
-  update(input) {
-    if (input.wasPressed('ArrowUp')) this.move(-1);
-    if (input.wasPressed('ArrowDown')) this.move(1);
-    if (input.wasPressed('ArrowLeft')) this.adjust(-1);
-    if (input.wasPressed('ArrowRight')) this.adjust(1);
+  update(input, now = performance.now()) {
+    // M2 : auto-répétition — tenir ↑/↓ déplace le curseur, ←/→ règle la valeur.
+    // Le front `wasPressed` reste inchangé ; `isDown` (défensif) alimente le repeat.
+    const upSteps = holdSteps(this._repCursorUp, input, now, ['ArrowUp']);
+    const downSteps = holdSteps(this._repCursorDown, input, now, ['ArrowDown']);
+    const leftSteps = holdSteps(this._repAdjustL, input, now, ['ArrowLeft']);
+    const rightSteps = holdSteps(this._repAdjustR, input, now, ['ArrowRight']);
+    if (upSteps > 0) this.move(-upSteps);
+    if (downSteps > 0) this.move(downSteps);
+    if (leftSteps > 0) this.adjust(-leftSteps);
+    if (rightSteps > 0) this.adjust(rightSteps);
     if (input.wasPressed('Escape') || input.wasPressed('Enter')) return 'back';
     return null;
   }

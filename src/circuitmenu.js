@@ -12,6 +12,7 @@
 import { BIOMES, BIOME_NAMES, BIOME_SHORT, LENGTHS, chainBiomes, difficultyParams, makeConfig, randomConfig } from './circuitgen.js';
 import { roundRectPath } from './utils.js';
 import { fmtTime } from './records.js';
+import { RepeatTracker, holdSteps } from './repeat.js';
 
 // Field indices.
 const FIELDS = ['biome', 'length', 'seed', 'density', 'difficulty'];
@@ -35,6 +36,12 @@ export class CircuitMenu {
     this.deadline = 0;           // mp: absolute countdown deadline (ms), 0 = none
     this.editable = true;        // mp spectators: false
     this.cursor = 0;             // selected field index
+    // M2 : auto-répétition — curseur de champ (↑/W, ↓/S) et ajustement de
+    // valeur (←/A, →/D). Tab reste front-only (il partage la branche ↑).
+    this._repCursorUp = new RepeatTracker();
+    this._repCursorDown = new RepeatTracker();
+    this._repAdjustL = new RepeatTracker();
+    this._repAdjustR = new RepeatTracker();
 
     // Live config being edited. All values are plain data; the caller reads
     // `config` and hands it to the server (mp) or creates the world (solo).
@@ -100,10 +107,26 @@ export class CircuitMenu {
 
   // ---- navigation ---------------------------------------------------------------
 
-  update(input) {
+  update(input, now = performance.now()) {
     if (input.wasPressed('Escape')) return 'back';
     if (input.wasPressed('Enter')) return this.editable ? 'confirm' : null;
     if (input.wasPressed('KeyR') && this.editable) return 'randomize';
+
+    // M2 : auto-répétition — on évalue tous les trackers chaque frame pour que
+    // l'état de maintien reste juste, même si une branche en déclenche une autre.
+    const upSteps = holdSteps(this._repCursorUp, input, now, ['ArrowUp', 'KeyW']);
+    const downSteps = holdSteps(this._repCursorDown, input, now, ['ArrowDown', 'KeyS']);
+    const leftSteps = this.editable ? holdSteps(this._repAdjustL, input, now, ['ArrowLeft', 'KeyA']) : 0;
+    const rightSteps = this.editable ? holdSteps(this._repAdjustR, input, now, ['ArrowRight', 'KeyD']) : 0;
+
+    if (upSteps > 0) {
+      this.cursor = ((this.cursor - upSteps) % FIELDS.length + FIELDS.length) % FIELDS.length;
+      return null;
+    }
+    if (downSteps > 0) {
+      this.cursor = (this.cursor + downSteps) % FIELDS.length;
+      return null;
+    }
 
     if (input.wasPressed('ArrowUp') || input.wasPressed('KeyW') || input.wasPressed('Tab')) {
       this.cursor = (this.cursor + FIELDS.length - 1) % FIELDS.length;
@@ -119,6 +142,9 @@ export class CircuitMenu {
     if (!this.editable) return null;
 
     const field = FIELDS[this.cursor];
+    if (leftSteps > 0) { for (let i = 0; i < leftSteps; i++) this._adjust(field, -1); return 'edited'; }
+    if (rightSteps > 0) { for (let i = 0; i < rightSteps; i++) this._adjust(field, +1); return 'edited'; }
+
     if (input.wasPressed('ArrowLeft') || input.wasPressed('KeyA')) return this._adjust(field, -1);
     if (input.wasPressed('ArrowRight') || input.wasPressed('KeyD')) return this._adjust(field, +1);
     return null;

@@ -5,6 +5,7 @@ import { drawSpeedometer } from './speedometer.js';
 import { carSprite, loadCarSprite } from './carSprites.js';
 import { fmtTime } from './records.js';
 import { FavoritesStore } from './favorites.js';
+import { RepeatTracker, holdSteps } from './repeat.js';
 
 const BAR_KEYS = ['speed', 'accel', 'grip'];
 const BAR_LABELS = ['SPD', 'ACC', 'GRIP'];
@@ -101,6 +102,11 @@ export class Garage {
     this.mapPulse = 0;
     this.listT = 0;
     this._lastNow = 0;
+    // M2 : auto-répétition — un tracker par action de nav (liste ↓/↑, région [ ]).
+    this._repListDown = new RepeatTracker();
+    this._repListUp = new RepeatTracker();
+    this._repRegionR = new RepeatTracker();
+    this._repRegionL = new RepeatTracker();
 
     // Hit rects from the last draw (mouse).
     this.rowRects = [];
@@ -305,7 +311,7 @@ export class Garage {
 
   // ---- input ---------------------------------------------------------------
 
-  update(input) {
+  update(input, now = performance.now()) {
     if (!this.nameDone) return this.updateNameScreen(input);
     if (!this.wheelDone) return this.updateWheel(input);
     this.tick();
@@ -319,15 +325,22 @@ export class Garage {
       return null;
     }
 
+    // M2 : on évalue tous les trackers chaque frame (même si la chaîne n'en
+    // déclenche qu'un) pour que l'état de maintien reste juste.
+    const downSteps = holdSteps(this._repListDown, input, now, ['ArrowDown', 'KeyS']);
+    const upSteps = holdSteps(this._repListUp, input, now, ['ArrowUp', 'KeyW']);
+    const regRSteps = holdSteps(this._repRegionR, input, now, ['BracketRight']);
+    const regLSteps = holdSteps(this._repRegionL, input, now, ['BracketLeft']);
+
     let moved = false;
-    if (input.wasPressed('ArrowDown') || input.wasPressed('KeyS')) { this.cursor = (this.cursor + 1) % N; moved = true; }
-    else if (input.wasPressed('ArrowUp') || input.wasPressed('KeyW')) { this.cursor = (this.cursor - 1 + N) % N; moved = true; }
+    if (downSteps > 0) { this.cursor = (this.cursor + downSteps) % N; moved = true; }
+    else if (upSteps > 0) { this.cursor = ((this.cursor - upSteps) % N + N) % N; moved = true; }
     else if (input.wasPressed('PageDown')) { this.cursor = Math.min(N - 1, this.cursor + 8); moved = true; }
     else if (input.wasPressed('PageUp')) { this.cursor = Math.max(0, this.cursor - 8); moved = true; }
     else if (input.wasPressed('End')) { this.cursor = N - 1; moved = true; }
     else if (input.wasPressed('Home')) { this.cursor = 0; moved = true; }
-    else if (input.wasPressed('BracketRight')) { this.cycleRegion(1); moved = true; }
-    else if (input.wasPressed('BracketLeft')) { this.cycleRegion(-1); moved = true; }
+    else if (regRSteps > 0) { for (let i = 0; i < regRSteps; i++) this.cycleRegion(1); moved = true; }
+    else if (regLSteps > 0) { for (let i = 0; i < regLSteps; i++) this.cycleRegion(-1); moved = true; }
 
     if (moved) {
       this.scrollTarget = this.cursor * ROW_H;

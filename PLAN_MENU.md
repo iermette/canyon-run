@@ -87,14 +87,14 @@ validation), tout en gardant les raccourcis clavier existants. Joueur manette in
 
 **But** : tenir ↓ (ou une flèche) pour parcourir une liste/régler une valeur au lieu de masher.
 
-- [ ] Fichiers : nouveau `src/repeat.js` (helper pur), `src/garage.js` (liste + région),
+- [x] Fichiers : nouveau `src/repeat.js` (helper pur), `src/garage.js` (liste + région),
   `src/circuitmenu.js` (champs), `src/settings.js` (valeurs), `tests/improvements.mjs`.
-- [ ] Étapes : `shouldRepeat(tenuMs, delay = 350, rate = 110)` — premier répétitif après
+- [x] Étapes : `shouldRepeat(tenuMs, delay = 350, rate = 110)` — premier répétitif après
   `delay`, puis un pas tous les `rate` ms ; branché sur `input.isDown` (déjà là,
   `src/input.js:97`) dans les trois surfaces ; un appui simple reste exactement 1 pas.
-- [ ] Critère : tenu 1 s ≈ 7 pas (1 initial + 6 répétitifs) ; touché = 1 pas ; zéro changement
+- [x] Critère : tenu 1 s ≈ 7 pas (1 initial + 6 répétitifs) ; touché = 1 pas ; zéro changement
   du front `wasPressed` pour les autres touches.
-- [ ] Test : `tests/improvements.mjs` — section repeat (fake input tenu/tappable, comptage de
+- [x] Test : `tests/improvements.mjs` — section repeat (fake input tenu/tappable, comptage de
   pas par surface).
 
 ## M3 — Lobby MP : la voiture de chaque joueur sur les chips

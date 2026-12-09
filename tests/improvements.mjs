@@ -22,6 +22,8 @@ import { SettingsStore, SettingsMenu, SETTINGS_ITEMS, SETTINGS_STEP } from '../s
 import { minimapBox, fitProjection, nextCheckpointS, arrowFor, drawMinimap } from '../src/minimap.js';
 import { RecordsStore, vehicleKey, fmtDelta, starRow, circuitLabel } from '../src/records.js';
 import { Garage, chipVehicleShort } from '../src/garage.js';
+import { CircuitMenu } from '../src/circuitmenu.js';
+import { shouldRepeat, RepeatTracker, holdSteps } from '../src/repeat.js';
 import { FavoritesStore, FAVORITES_KEY } from '../src/favorites.js';
 import { ToastQueue, recordToastText, garageRandomToastText, garageFavToastText, circuitRandomToastText, mpLeftToastText } from '../src/toasts.js';
 
@@ -1133,6 +1135,96 @@ console.log('\n-- M1 : menu pause navigable au curseur (PauseMenu) --');
   // Mode inconnu → repli sur la liste solo (pas de crash, 3 items).
   const repli = new PauseMenu('k7');
   ok(repli.items.length === 3 && repli.item.label === 'REPRENDRE', 'mode inconnu : repli solo, 3 items');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n-- M2 : auto-répétition « maintien » (garage, circuit, settings) --');
+{
+  // Contrat observable : un appui simple = exactement 1 pas (front wasPressed) ;
+  // un maintien d'1 s ≈ 7 pas (1 initial + 6 répétitifs). Le premier répétitif
+  // tombe après REPEAT_DELAY (350 ms), puis un pas tous REPEAT_RATE (110 ms).
+  ok(shouldRepeat(349) === 0, 'shouldRepeat(349) : avant le délai → 0');
+  ok(shouldRepeat(350) === 1, 'shouldRepeat(350) : délai atteint → 1');
+  ok(shouldRepeat(460) === 2, 'shouldRepeat(460) : 2e répétitif → 2');
+  ok(shouldRepeat(1000) === 6, 'shouldRepeat(1000) : 6 répétitifs sur 1 s');
+
+  // Instant du 1er frame tenu = chrono ; relâcher remet à zéro.
+  const trk = new RepeatTracker();
+  ok(trk.step(0, true) === 0, 'step(0, tenu) : 1er frame → 0 (le pas vient du front)');
+  ok(trk.step(350, true) === 1, 'step(350, tenu) : 1er répétitif');
+  ok(trk.step(460, true) === 1, 'step(460, tenu) : 2e répétitif');
+  ok(trk.step(1000, true) === 4, 'step(1000, tenu) : 4 nouveaux (total 6)');
+  ok(trk.step(9000, false) === 0, 'relâcher → 0 et remise à zéro');
+  ok(trk.step(9000, true) === 0, 're-press → chrono repart à zéro');
+
+  // holdSteps : le front wasPressed compte 1 même sans isDown (faux input des
+  // tests existants) ; isDown alimente le repeat quand il existe.
+  const trk2 = new RepeatTracker();
+  const noDown = { wasPressed: (c) => c === 'ArrowDown', drainChars: () => '' };
+  ok(holdSteps(trk2, noDown, 0, ['ArrowDown']) === 1, 'holdSteps sans isDown : front seul → 1 pas');
+  ok(holdSteps(trk2, noDown, 350, ['ArrowDown']) === 1, 'holdSteps sans isDown : à t=350 toujours front seul, repeat absent');
+
+  // Un maintien de 1 s émet exactement 7 pas : le front (t=0) + 6 répétitifs
+  // aux instants 350/460/570/680/790/900 ms (1 initial + ⌊650/110⌋ = 6).
+  const HOLD = [0, 350, 460, 570, 680, 790, 900];
+  const holdInp = (code, front) => ({
+    wasPressed: (c) => front && c === code,
+    isDown: (c) => c === code,
+    drainChars: () => '',
+  });
+
+  // Garage — liste : tenir ↓ déplace le curseur de 7 pas.
+  const g = new Garage();
+  g.nameDone = true;
+  g.wheelDone = true;
+  const gStart = g.cursor;
+  for (let i = 0; i < HOLD.length; i++) g.update(holdInp('ArrowDown', i === 0), HOLD[i]);
+  ok(g.cursor === (gStart + 7) % g.list.length, 'garage : maintien ↓ 1 s → 7 pas sur la liste');
+
+  // Garage — maintien trop court (< délai) : toujours 1 pas (le front seul).
+  const g2 = new Garage();
+  g2.nameDone = true;
+  g2.wheelDone = true;
+  const g2Start = g2.cursor;
+  g2.update(holdInp('ArrowDown', true), 0);
+  g2.update(holdInp('ArrowDown', false), 200);
+  ok(g2.cursor === (g2Start + 1) % g2.list.length, 'garage : maintien 200 ms < délai → 1 pas');
+
+  // Garage — région : tenir ] cyclise REGION_ORDER 7 fois → ALL→NA→EU→JP→ALL→NA→EU→JP.
+  const g3 = new Garage();
+  g3.nameDone = true;
+  g3.wheelDone = true;
+  for (let i = 0; i < HOLD.length; i++) g3.update(holdInp('BracketRight', i === 0), HOLD[i]);
+  ok(g3.region === 'JP', 'garage : maintien ] 1 s → 7 cycles de région → JP');
+
+  // CircuitMenu — curseur : tenir ↓ déplace le curseur de 7 pas (mod 5 champs).
+  const cm = new CircuitMenu();
+  const cmStart = cm.cursor;
+  for (let i = 0; i < HOLD.length; i++) cm.update(holdInp('ArrowDown', i === 0), HOLD[i]);
+  ok(cm.cursor === (cmStart + 7) % 5, 'circuitmenu : maintien ↓ 1 s → 7 pas sur le curseur');
+
+  // CircuitMenu — valeur : tenir → répète l'ajust du champ seed (index 2), +7919 par pas.
+  const cm2 = new CircuitMenu();
+  cm2.cursor = 2; // champ 'seed'
+  const v0 = cm2.config.seed;
+  for (let i = 0; i < HOLD.length; i++) cm2.update(holdInp('ArrowRight', i === 0), HOLD[i]);
+  ok(cm2.config.seed === v0 + 7 * 7919, 'circuitmenu : maintien → 1 s → 7 ajusts de seed (+7·7919)');
+
+  // Settings — curseur : tenir ↓ déplace le curseur de 7 pas (mod 4 items).
+  const st = new SettingsMenu(new SettingsStore(null));
+  const stStart = st.cursor;
+  for (let i = 0; i < HOLD.length; i++) st.update(holdInp('ArrowDown', i === 0), HOLD[i]);
+  ok(st.cursor === (stStart + 7) % SETTINGS_ITEMS.length, 'settings : maintien ↓ 1 s → 7 pas sur le curseur');
+
+  // Settings — move() robuste : un grand dy négatif ne produit pas de modulo négatif.
+  const st2 = new SettingsMenu(new SettingsStore(null));
+  st2.move(-7);
+  ok(st2.cursor === 1, 'settings : move(-7) depuis 0 → 1 (modulo normalisé)');
+
+  // Settings — valeur : tenir ← règle titleVolume (défaut 100) de 7 pas de 10 → 30.
+  const st3 = new SettingsMenu(new SettingsStore(null));
+  for (let i = 0; i < HOLD.length; i++) st3.update(holdInp('ArrowLeft', i === 0), HOLD[i]);
+  ok(st3.store.get('titleVolume') === 30, 'settings : maintien ← 1 s → 7 pas de 10 → titleVolume 30');
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);
