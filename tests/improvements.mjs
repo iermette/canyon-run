@@ -21,6 +21,7 @@ import { TitleMusic } from '../src/titlemusic.js';
 import { SettingsStore, SettingsMenu, SETTINGS_ITEMS, SETTINGS_STEP } from '../src/settings.js';
 import { minimapBox, fitProjection, nextCheckpointS, arrowFor, drawMinimap } from '../src/minimap.js';
 import { RecordsStore, vehicleKey } from '../src/records.js';
+import { Garage, chipVehicleShort } from '../src/garage.js';
 
 let fails = 0;
 function ok(cond, msg) {
@@ -789,6 +790,45 @@ console.log('\n-- idée 9 : audio adaptatif (crissement slip, whoosh NOS, bips d
     else globalThis.AudioContext = savedAC;
     globalThis.fetch = savedFetch;
   }
+}
+
+// ---------------------------------------------------------------------------
+// M3 (PLAN_MENU) — lobby MP : la voiture de chaque joueur sur les chips.
+// ---------------------------------------------------------------------------
+{
+  // Helper pur : lookup direct dans VEHICLES, sans repli silencieux sur VEHICLES[0].
+  const ae86 = VEHICLES.find((v) => v.id === 'toyota-ae86');
+  ok(!!ae86 && chipVehicleShort('toyota-ae86') === ae86.short, 'chips : id connu → le short de cette voiture');
+  ok(VEHICLES.every((v) => chipVehicleShort(v.id) === v.short), 'chips : tous les ids du catalogue résolvent leur propre short');
+  ok(chipVehicleShort('nope-404') === '', 'chips : id inconnu → chaîne vide');
+  ok(chipVehicleShort(undefined) === '' && chipVehicleShort(null) === '' && chipVehicleShort(42) === '', 'chips : id absent/non-string → chaîne vide');
+
+  // Peinture : ctx enregistrement (measureText + fillText capturés), avec
+  // vehicleId connu / inconnu / absent.
+  const texts = [];
+  const noop = () => {};
+  const ctx = new Proxy({}, {
+    get: (t, k) => {
+      if (k === 'measureText') return (s) => ({ width: String(s).length * 7 });
+      if (k === 'fillText') return (s) => { texts.push(String(s)); };
+      return k in t ? t[k] : noop;
+    },
+    set: (t, k, v) => { t[k] = v; return true; },
+  });
+  const g = new Garage();
+  g.mode = 'mp';
+  g.setLobby([
+    { id: 1, name: 'Alice', vehicleId: 'toyota-ae86', ready: true, color: '#ffffff' },
+    { id: 2, name: 'Bob', vehicleId: 'nope-404', ready: false, color: '#00ffff' },
+    { id: 3, name: 'Carol', ready: false, color: '#ff00ff' }, // vehicleId absent
+  ], 1, null, 0);
+  let threw = false;
+  try { g.drawLobbyChips(ctx, 1280, 100); } catch { threw = true; }
+  ok(!threw, 'chips : peinture sans throwing (vehicleId connu/inconnu/absent)');
+  ok(texts.some((s) => s === 'Alice (toi)'), 'chips : nom + (toi) pour soi-même');
+  ok(texts.filter((s) => s.startsWith('· ')).length === 1 && texts.includes(`· ${ae86.short}`),
+    'chips : seul le joueur à id valide a un short voiture');
+  ok(!texts.some((s) => s.includes('nope-404')), 'chips : jamais de rendu de id brut');
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);

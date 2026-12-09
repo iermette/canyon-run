@@ -15,8 +15,9 @@
 - Lobby : le serveur broadcast déjà `vehicleId` par joueur (`server/room.js:418-420` et
   `:590`) mais `drawLobbyChips` (`src/garage.js:1039-1064`) n'affiche que nom + pastille
   couleur + ✓ ; le countdown `confirmUntil` est déjà affiché (`src/garage.js:1029-1033`).
-- Garage : `rebuild()` (`src/garage.js:186-208`) ne filtre que (région + query) ; aucun tri,
-  aucun favori. `vehicleById` vit dans `src/bump.js:15` avec repli `VEHICLES[0]`.
+- Garage : `rebuild()` (`src/garage.js:186-208`) filtre (famille + région + query) et trie
+  TOUJOURS par nom (ligne 196) — pas de choix de tri, aucun favori. `vehicleById` vit dans
+  `src/bump.js:15` avec repli `VEHICLES[0]`.
 - Scoreboard : colonnes POS/PILOTE/VOITURE/TEMPS/PTS (`src/main.js:1296-1332`) ; pas d'écart
   au leader ; `bestFor` par voiture (idée 5 de `PLAN_ACTION.md`, `src/records.js`) inutilisé
   en MP ; `vehicleId` déjà dans les résultats (`server/room.js:444`).
@@ -82,26 +83,41 @@ validation), tout en gardant les raccourcis clavier existants. Joueur manette in
 
 **But** : voir sur quoi chaque joueur a pické avant de valider sa propre voiture.
 
-- [ ] Fichiers : `src/garage.js` (`drawLobbyChips` + helper pur exporté),
+- [x] Fichiers : `src/garage.js` (`drawLobbyChips` + helper pur exporté),
   `tests/improvements.mjs`.
-- [ ] Étapes : helper `chipVehicleShort(id)` — `VEHICLES.find(v => v.id === id)` (pas le repli
+- [x] Étapes : helper `chipVehicleShort(id)` — `VEHICLES.find(v => v.id === id)` (pas le repli
   `VEHICLES[0]` de `vehicleById`), short en gris discret après le nom (`· SHORT`) ; largeur de
   chip recalculée avec le short ; estimation par chip 130→175 px pour le centrage ; le ✓/✗
   reste le signal principal (la couleur ne porte jamais l'info seule).
-- [ ] Critère : chaque chip montre la voiture pickée ; vehicleId inconnu/absent → pas de short,
+- [x] Critère : chaque chip montre la voiture pickée ; vehicleId inconnu/absent → pas de short,
   pas de crash ; les chips wrapent toujours sans déborder.
-- [ ] Test : `tests/improvements.mjs` — section lobby chips (helper pur : id connu/inconnu/
+- [x] Test : `tests/improvements.mjs` — section lobby chips (helper pur : id connu/inconnu/
   absent ; draw via le ctx Proxy existant avec `measureText` stubé).
+
+> **Livrée.** Helper pur `chipVehicleShort(id)` (exporté depuis `src/garage.js`) : lookup
+> direct dans `VEHICLES`, SANS le repli silencieux `VEHICLES[0]` de `vehicleById` (bump.js) —
+> id inconnu/absent/non-string → `''`. `drawLobbyChips` affiche `· SHORT` en gris discret
+> (`rgba(223,230,238,0.5)`) après le nom, largeur de chip recalculée avec le short (+10 px de
+> gap), estimation par chip du centrage passée de 130 à 175 px (les 2 endroits : init +
+> wrap). Le ✓ vert reste le signal principal. Zéro changement serveur : `sendLobbyTo`
+> (`server/room.js:589-591`) broadcast déjà `vehicleId` + `ready` par joueur, et
+> `case 'ready'` renvoie le lobby à tout le monde (`room.js:148-154`) → `setLobby` reçoit
+> toujours l'état à jour. Tests : section « lobby chips » dans `tests/improvements.mjs` —
+> helper pur (id connu `toyota-ae86`, tous les ids du catalogue, inconnu, absent,
+> non-string) + peinture via ctx Proxy avec `measureText` stubé et `fillText` capturés :
+> sans throwing avec vehicleId connu/inconnu/absent, `Alice (toi)`, seul le joueur à id
+> valide a un short, jamais de rendu de id brut.
 
 ## M4 — Garage : tri + favoris persistés
 
-**But** : retrouver ses voitures d'habitude et ranger la liste de 267.
+**But** : retrouver ses voitures d'habitude et ranger la liste de 267 (le tri par nom
+existe déjà, figé ligne 196 — l'idée l'ouvre en cycle + ajoute les favoris).
 
 - [ ] Fichiers : nouveau `src/favorites.js` (store localStorage injectable, moule
-  `SettingsStore`), `src/garage.js` (tri + étoile + chip « ★ Favoris »),
+  `SettingsStore`), `src/garage.js` (cycle de tri + étoile + chip « ★ Favoris »),
   `tests/improvements.mjs`.
-- [ ] Étapes : cycle de tri nom / era / vitesse max / grip via touche (T) + bouton barre
-  d'action ; favori par ligne via F (ligne curseur) ou clic sur l'étoile ; persistance
+- [ ] Étapes : cycle de tri nom (défaut) / era / vitesse max / grip via touche (T) + bouton
+  barre d'action ; favori par ligne via F (ligne curseur) ou clic sur l'étoile ; persistance
   `canyon.favorites.v1` ; chip « ★ Favoris » dans la rangée région (filtre + tri favoris).
 - [ ] Critère : tri stable, persistance après rechargement (storage injecté dans les tests),
   filtre favoris combinable avec région/query, aucune régression du picker (mémoire #60 :

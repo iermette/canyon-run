@@ -43,6 +43,15 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const easeOut = (t) => 1 - Math.pow(1 - t, 3);
 const inRect = (x, y, r) => r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 
+// M3 (PLAN_MENU) : short de la voiture pickée pour les chips du lobby MP —
+// lookup direct dans VEHICLES, SANS le repli silencieux sur VEHICLES[0] que
+// fait `vehicleById` (bump.js) : sur une chip, une mauvaise voiture vaut
+// mieux que rien (id inconnu/absent → '').
+export function chipVehicleShort(id) {
+  const v = typeof id === 'string' ? VEHICLES.find((x) => x.id === id) : undefined;
+  return v ? v.short : '';
+}
+
 // Pre-race vehicle selection. Left: a world map to filter by country. Center: an
 // alphabetically-sorted, scrollable list with a thumbnail per car. Right: a big
 // preview with the stat bars. Doubles as the multiplayer lobby (player list,
@@ -1038,13 +1047,17 @@ export class Garage {
   // MP lobby chips under the title; returns the bottom y of the chips row.
   drawLobbyChips(ctx, w, y) {
     const chipH = 26, gapX = 8, maxW = w - 60;
-    let x = (w - Math.min(maxW, this.players.length * 130)) / 2, cy = y;
+    // M3 (PLAN_MENU) : les chips avec short voiture sont plus larges qu'avant —
+    // l'estimation par chip du centrage passe de 130 à 175 px.
+    let x = (w - Math.min(maxW, this.players.length * 175)) / 2, cy = y;
     ctx.textBaseline = 'middle';
     ctx.font = '500 13px system-ui, sans-serif';
     for (const p of this.players) {
       const label = `${p.name}${p.id === this.you ? ' (toi)' : ''}`;
-      const cw = ctx.measureText(label).width + 42;
-      if (x + cw > w - 30 && x > 30) { x = (w - Math.min(maxW, this.players.length * 130)) / 2; cy += chipH + gapX; }
+      const carShort = chipVehicleShort(p.vehicleId);
+      const carLabel = carShort ? `· ${carShort}` : '';
+      const cw = ctx.measureText(label).width + (carLabel ? ctx.measureText(carLabel).width + 10 : 0) + 42;
+      if (x + cw > w - 30 && x > 30) { x = (w - Math.min(maxW, this.players.length * 175)) / 2; cy += chipH + gapX; }
       roundRectPath(ctx, x, cy, cw, chipH, 13);
       ctx.fillStyle = p.ready ? 'rgba(125,255,138,0.14)' : 'rgba(255,255,255,0.07)';
       ctx.fill();
@@ -1056,6 +1069,10 @@ export class Garage {
       ctx.textAlign = 'left';
       ctx.fillStyle = '#dfe6ee';
       ctx.fillText(label, x + 26, cy + chipH / 2 + 1);
+      if (carLabel) { // gris discret : le ✓ reste le signal principal (règle skill)
+        ctx.fillStyle = 'rgba(223,230,238,0.5)';
+        ctx.fillText(carLabel, x + 26 + ctx.measureText(label).width + 10, cy + chipH / 2 + 1);
+      }
       if (p.ready) { ctx.fillStyle = '#7dff8a'; ctx.fillText('✓', x + cw - 18, cy + chipH / 2 + 1); }
       ctx.textAlign = 'center';
       x += cw + gapX;
