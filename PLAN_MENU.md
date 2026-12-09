@@ -154,17 +154,39 @@ existe déjà, figé ligne 196 — l'idée l'ouvre en cycle + ajoute les favoris
 
 **But** : lire l'écart avec le gagnant et voir quand on bat son meilleur temps par voiture.
 
-- [ ] Fichiers : `src/main.js` (`drawScoreboard`), `src/records.js` (helper pur de formatage
+- [x] Fichiers : `src/main.js` (`drawScoreboard`), `src/records.js` (helper pur de formatage
   Δ), `tests/improvements.mjs`.
-- [ ] Étapes : colonne Δ (temps − temps du 1er, format `+1.24s` ; DNF si non classé) ;
+- [x] Étapes : colonne Δ (temps − temps du 1er, format `+1.24s` ; DNF si non classé) ;
   helper pur `fmtDelta(time, best)` ; ★ sur une ligne quand le temps bat le `bestFor`
   (circuit, voiture) de cette voiture en MP (clé = circuitKey + vehicleId, données déjà
   disponibles côté client via le broadcast ou records locaux solo — périmètre MP : utiliser
   les données du scoreboard, pas de novo store serveur).
-- [ ] Critère : Δ du vainqueur = « — » ; DNF = « DNF » sans Δ ; ★ uniquement si record perso
+- [x] Critère : Δ du vainqueur = « — » ; DNF = « DNF » sans Δ ; ★ uniquement si record perso
   battu (pas record circuit — celui-là existe déjà) ; colonnes existantes inchangées.
-- [ ] Test : `tests/improvements.mjs` — section Δ/★ (fmtDelta pur : positif/négatif/DNF/null,
+- [x] Test : `tests/improvements.mjs` — section Δ/★ (fmtDelta pur : positif/négatif/DNF/null,
   logique ★ avec records mockés, draw Proxy).
+
+> **Livrée.** Deux écarts assumés vs les étapes, tranchés à l'ancrage. (1) `src/main.js`
+> n'est pas importable depuis un test Node (canvas au niveau module) : la logique testée vit
+> dans `src/records.js` — helpers purs `fmtDelta(time, ref)` (signés `+1.24s`/`-0.53s`,
+> « — » pour le leader ou sans référence, « DNF » ligne non finie / temps non fini) et
+> `starRow(isMe, row, newVehicleRecord)` (ma ligne uniquement, ligne finie uniquement, record
+> perso battu de ce tour) — donc pas de draw Proxy. (2) Le ★ ne compare pas à
+> `bestForVehicle` : `recordForVehicle` remplace seulement si meilleur et renvoie `isNew` —
+> même sémantique, un seul appel. Câblage `src/main.js` : `mpRaceConfig` posé à chaque
+> countdown (payload `m.circuit`), `mpNewVehicleRecord` réarmé à false ; à FINISHED côté MP,
+> après l'envoi du finish, `soloRecords.recordForVehicle(circuitKey(mpRaceConfig),
+> car.vehicle.id, garage.name || 'Pilot', gameState.time)` → `isNew` (store navigateur local,
+> le même que les records solo ; le record circuit serveur reste la bande au-dessus du
+> tableau — deux signaux distincts, pas de novo store serveur). `drawScoreboard` : 6 colonnes
+> (PILOTE 0.25 / VOITURE 0.20 / TEMPS 0.15 / Δ 0.14 / PTS 0.12, même somme qu'avant),
+> référence Δ = temps le plus rapide parmi les lignes finies (robuste à l'ordre d'arrivée),
+> ★ en bold 13 ambré `#ffd23e` collé à la cellule temps (`measureText`), colonnes existantes
+> inchangées. Tests : section M5 dans `tests/improvements.mjs` — fmtDelta (6 :
+> positif/négatif/leader/DNF/sans référence/NaN), starRow (4 : ma ligne + record / autre
+> joueur / DNF / pas de record), sémantique records (6 : premier temps, amélioré, dégradé,
+> bestForVehicle, voiture et circuit indépendants — `RecordsStore(null)`). Isolé vert puis
+> `npm test` complet vert (`smoke: OK`).
 
 ## M6 — MP : « Revanche » depuis le scoreboard
 

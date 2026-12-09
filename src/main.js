@@ -16,7 +16,7 @@ import { Remotes } from './remotes.js';
 import { loadTextures } from './textures.js';
 import { drawDashboard, resetNeedles, engineRpm } from './speedometer.js';
 import { makeConfig } from './circuitgen.js';
-import { RecordsStore, circuitKey, circuitLabel, fmtTime } from './records.js';
+import { RecordsStore, circuitKey, circuitLabel, fmtTime, fmtDelta, starRow } from './records.js';
 import { TitleMusic } from './titlemusic.js';
 // ---- improvement backlog (update_amelioration.md) ---------------------------------
 import { DriftScore, NEAR_MISS_POINTS } from './driftscore.js';    // idées 1+2 : score style + near-miss
@@ -99,6 +99,8 @@ let soloConfig = null;        // config of the circuit being raced (solo)
 let soloNewRecord = false;    // this race set a new record (finish-screen star)
 let soloRecordLogged = false; // one record per race (transition to FINISHED)
 let finishVehicleId = null;   // idée 5 : car raced at the last solo finish (per-vehicle best on the finish screen)
+let mpRaceConfig = null;        // M5 : circuit raced in mp (countdown payload) — key of the per-vehicle record
+let mpNewVehicleRecord = false; // M5 : this mp finish beat the player's own best with this car (scoreboard ★)
 // idée 5 : per-vehicle best time, read live by the garage preview panel
 // (last raced circuit — null config maps to the 'classic' key; solo only,
 // main.js blanks bestCircuit in mp where records live server-side).
@@ -175,6 +177,8 @@ net.on('countdown', (m) => {
   const pos = placeOnTrack(world.cl, slot.s, slot.off);
   car.x = pos.x; car.y = pos.y; car.angle = p.angle; car.speed = 0;
   lastS = slot.s; finishSent = false; snapAccum = 0;
+  mpRaceConfig = m.circuit || null; // M5 : circuit raced in mp — per-vehicle record key
+  mpNewVehicleRecord = false;       // M5 : ★ re-armed each round
   remotes.clear(); finishedTimes.clear(); bumpCooldowns.clear();
   for (const pl of m.players) {
     if (pl.id !== myId) remotes.setMeta(pl.id, { name: pl.name, color: pl.color, vehicleId: pl.vehicleId });
@@ -719,6 +723,13 @@ function frameBody(now, dt) {
       if (gameState.state === State.FINISHED && !finishSent) {
         finishSent = true;
         net.send({ t: 'finish', time: gameState.time });
+        // M5 : per-vehicle personal record in mp — browser store only (circuit
+        // records stay server-side, shown in the scoreboard band above). The
+        // scoreboard ★ reads isNew through mpNewVehicleRecord (reset each round).
+        if (mpRaceConfig && car.vehicle) {
+          const vrec = soloRecords.recordForVehicle(circuitKey(mpRaceConfig), car.vehicle.id, garage.name || 'Pilot', gameState.time);
+          mpNewVehicleRecord = vrec.isNew;
+        }
       }
     } else if (gameState.state === State.FINISHED && !soloRecordLogged) {
       // Per-circuit record, solo: the moment the line is crossed, log the time
@@ -1301,10 +1312,11 @@ function drawScoreboard(ctx, w, h, data, meId) {
   const maxRows = Math.max(1, Math.min(rows.length, Math.floor((h - top - 110) / rowH)));
   const cols = [
     { label: '', wFrac: 0.06 },
-    { label: 'PILOTE', wFrac: 0.30 },
-    { label: 'VOITURE', wFrac: 0.24 },
-    { label: 'TEMPS', wFrac: 0.18 },
-    { label: 'PTS', wFrac: 0.14 },
+    { label: 'PILOTE', wFrac: 0.25 },
+    { label: 'VOITURE', wFrac: 0.20 },
+    { label: 'TEMPS', wFrac: 0.15 },
+    { label: 'Δ', wFrac: 0.14 },
+    { label: 'PTS', wFrac: 0.12 },
   ];
   const colX = [];
   let acc = 0.05;
@@ -1314,6 +1326,13 @@ function drawScoreboard(ctx, w, h, data, meId) {
   ctx.textAlign = 'left';
   ctx.fillStyle = '#8b93a7';
   cols.forEach((c, i) => { if (c.label) ctx.fillText(c.label, colX[i] * w, top - 8); });
+
+  // Δ reference (M5): the leader's time — fastest finished row. Results arrive
+  // sorted with DNF last, but min-of-finished is robust to any order.
+  let leaderTime = null;
+  for (const r of rows) {
+    if (!r.dnf && r.time != null && (leaderTime == null || r.time < leaderTime)) leaderTime = r.time;
+  }
 
   for (let i = 0; i < maxRows; i++) {
     const r = rows[i];
@@ -1331,10 +1350,25 @@ function drawScoreboard(ctx, w, h, data, meId) {
     ctx.fillStyle = '#9aa3b7';
     ctx.font = '14px "Courier New", monospace';
     ctx.fillText(short(r.vehicleId), colX[2] * w, y + 6);
+    const tStr = r.time == null ? 'DNF' : r.time.toFixed(2) + 's';
     ctx.fillStyle = r.dnf ? '#7a8093' : '#cfd6e6';
-    ctx.fillText(r.time == null ? 'DNF' : r.time.toFixed(2) + 's', colX[3] * w, y + 6);
+    ctx.fillText(tStr, colX[3] * w, y + 6);
+    if (starRow(isMe, r, mpNewVehicleRecord)) {
+      // ★ on the time cell: this finish beat the player's own best with this
+      // car on this circuit. Per-vehicle store — circuit records stay in the
+      // band above, and another player's row never carries the star.
+      const tw = ctx.measureText(tStr).width;
+      ctx.fillStyle = '#ffd23e';
+      ctx.font = 'bold 13px "Courier New", monospace';
+      ctx.fillText('★', colX[3] * w + tw + 5, y + 5);
+    }
+    // Δ column (M5): gap to the leader — '+1.24s' / '-0.53s', '—' for the
+    // leader, 'DNF' when the row never finished.
+    ctx.font = '14px "Courier New", monospace';
+    ctx.fillStyle = r.dnf ? '#7a8093' : '#9aa3b7';
+    ctx.fillText(fmtDelta(r.time, leaderTime), colX[4] * w, y + 6);
     ctx.fillStyle = '#9aa3b7';
-    ctx.fillText(String(r.points), colX[4] * w, y + 6);
+    ctx.fillText(String(r.points), colX[5] * w, y + 6);
   }
 
   const me = data.totals ? data.totals[meId] : null;

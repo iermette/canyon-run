@@ -20,7 +20,7 @@ import { Pause } from '../src/pause.js';
 import { TitleMusic } from '../src/titlemusic.js';
 import { SettingsStore, SettingsMenu, SETTINGS_ITEMS, SETTINGS_STEP } from '../src/settings.js';
 import { minimapBox, fitProjection, nextCheckpointS, arrowFor, drawMinimap } from '../src/minimap.js';
-import { RecordsStore, vehicleKey } from '../src/records.js';
+import { RecordsStore, vehicleKey, fmtDelta, starRow } from '../src/records.js';
 import { Garage, chipVehicleShort } from '../src/garage.js';
 import { FavoritesStore, FAVORITES_KEY } from '../src/favorites.js';
 
@@ -964,6 +964,36 @@ console.log('\n-- M4 : tri + favoris persistés au garage --');
   ok(store.has('bmw-m3-e30'), 'garage : toggle persisté dans le store injecté');
   const g3 = new Garage(new FavoritesStore(storage));
   ok(g3.favorites.has('bmw-m3-e30'), 'garage : un nouveau Garage relit les favoris depuis le même storage');
+}
+
+console.log('\n-- idée M5 : écart Δ au leader + ★ record perso (scoreboard partagé) --');
+{
+  // fmtDelta : the Δ cell — signed gap to the leader, '—' for the leader (or
+  // no reference), 'DNF' when the row never finished.
+  ok(fmtDelta(43.74, 42.5) === '+1.24s', 'Δ positif : +1.24s');
+  ok(fmtDelta(41.97, 42.5) === '-0.53s', 'Δ négatif : -0.53s');
+  ok(fmtDelta(42.5, 42.5) === '—', 'Δ du leader : —');
+  ok(fmtDelta(null, 42.5) === 'DNF', 'ligne DNF : DNF');
+  ok(fmtDelta(42.5, null) === '—', 'sans référence : —');
+  ok(fmtDelta(NaN, 42.5) === 'DNF', 'temps non fini : DNF');
+
+  // ★ logic : own row only, finished row only, and only when the finish set a
+  // new per-vehicle personal best — the circuit-record signal never stars.
+  ok(starRow(true, { dnf: false, time: 88.5 }, true) === true, '★ sur ma ligne terminée avec record perso battu');
+  ok(starRow(false, { dnf: false, time: 88.5 }, true) === false, "★ jamais sur la ligne d'un autre joueur");
+  ok(starRow(true, { dnf: true, time: null }, true) === false, '★ jamais sur une ligne DNF');
+  ok(starRow(true, { dnf: false, time: 88.5 }, false) === false, '★ jamais sans record perso battu');
+
+  // Record semantics behind the ★ (pure in-memory store): first time and
+  // improvements set a personal best, a worse time does not, cars and
+  // circuits stay independent.
+  const store = new RecordsStore(null);
+  ok(store.recordForVehicle('circ1', 'ae86', 'Pilot', 90.0).isNew === true, 'premier temps avec la voiture : record perso');
+  ok(store.recordForVehicle('circ1', 'ae86', 'Pilot', 88.5).isNew === true, 'temps amélioré : record perso');
+  ok(store.recordForVehicle('circ1', 'ae86', 'Pilot', 91.0).isNew === false, 'temps dégradé : pas de record perso');
+  ok(store.bestForVehicle('circ1', 'ae86').time === 88.5, 'bestForVehicle garde le meilleur temps');
+  ok(store.recordForVehicle('circ1', 'f40', 'Pilot', 95.0).isNew === true, 'autre voiture : liste indépendante');
+  ok(store.bestForVehicle('circ2', 'ae86') === null, 'autre circuit : liste indépendante');
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);

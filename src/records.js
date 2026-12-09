@@ -36,6 +36,25 @@ export function circuitLabel(config) {
 // 42.5 -> '42.50s'
 export function fmtTime(t) { return t == null ? '—' : Number(t).toFixed(2) + 's'; }
 
+// M5: Δ column of the shared scoreboard — the gap of a row's time to a
+// reference (the leader). Signed '+1.24s' / '-0.53s'; '—' when the row IS
+// the reference (or there is none); 'DNF' when the row never finished.
+export function fmtDelta(time, ref) {
+  if (time == null || !Number.isFinite(Number(time))) return 'DNF';
+  if (ref == null || !Number.isFinite(Number(ref))) return '—';
+  const d = Number(time) - Number(ref);
+  if (Math.abs(d) < 0.005) return '—'; // the leader carries no gap
+  return (d > 0 ? '+' : '-') + Math.abs(d).toFixed(2) + 's';
+}
+
+// M5: ★ decision for a scoreboard row — own row only, finished row only, and
+// only when this round's finish set a new per-vehicle personal best. Circuit
+// records are a separate signal (the server band above the table) and never
+// star a row.
+export function starRow(isMe, row, newVehicleRecord) {
+  return !!isMe && !!row && !row.dnf && row.time != null && !!newVehicleRecord;
+}
+
 export function dateStr(d = new Date()) { return d.toISOString().slice(0, 10); }
 
 // Entry: { name, time (s), date (YYYY-MM-DD) }. Names match case-insensitively
