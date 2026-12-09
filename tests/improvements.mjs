@@ -14,6 +14,7 @@ import { GhostRecorder, ghostPoseAt, GhostStore, SAMPLE_HZ } from '../src/ghost.
 import { drawDashboard, resetNeedles, debugNeedles, engineRpm } from '../src/speedometer.js';
 import { fadeAlpha } from '../src/utils.js';
 import { CountdownRevs, EngineAudio, REV_IDLE, REV_CEIL } from '../src/engineaudio.js';
+import { Input, mapGamepad } from '../src/input.js';
 
 let fails = 0;
 function ok(cond, msg) {
@@ -270,6 +271,62 @@ console.log('\n-- bonus : bruit moteur + réving sur place --');
   let threw = false;
   try { eng.unlock(); eng.setRpm(4000, 1); eng.setRpm(NaN, -2); eng.silence(); } catch { threw = true; }
   ok(!threw && eng.dead === true, 'EngineAudio headless : unlock/setRpm/silence sans Plantage, marque dead');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n-- vague 2 / idée 8 : support manette (gamepad) --');
+{
+  // Faux gamepad : buttons = [{pressed, value}], axes = [].
+  const pad = (btnVals = {}, axes = [0, 0]) => {
+    const buttons = [];
+    for (let i = 0; i < 17; i++) {
+      const v = btnVals[i] || 0;
+      buttons.push({ pressed: v > 0.5, value: v });
+    }
+    return { connected: true, buttons, axes };
+  };
+  // Mapping pur : LB (4) → NOS, RT (7) − LT (6) → throttle, stick gauche → steer.
+  let m = mapGamepad(pad({ 4: 1 }));
+  ok(m.held.has('KeyF'), 'LB → KeyF (NOS)');
+  ok(m.steer === 0 && m.throttle === 0, 'ni stick ni trigger → steer/throttle 0');
+  m = mapGamepad(pad({ 7: 1, 6: 0.25 }, [0.6, 0]));
+  ok(Math.abs(m.throttle - 0.75) < 1e-9, `RT−LT → throttle analogique (${m.throttle})`);
+  ok(Math.abs(m.steer - 0.6) < 1e-9, `stick gauche X → steer analogique (${m.steer})`);
+  m = mapGamepad(pad({}, [0.1, 0]));
+  ok(m.steer === 0, 'stick dans la deadzone → steer 0');
+  m = mapGamepad(pad({ 0: 1, 12: 1, 2: 1, 3: 1, 1: 1, 5: 1 }));
+  ok(m.held.has('Enter') && m.held.has('ArrowUp') && m.held.has('KeyX') && m.held.has('KeyC') && m.held.has('KeyV') && m.held.has('Space'),
+    'A→Enter, D-pad haut→ArrowUp, X→KeyX, Y→KeyC, B→KeyV, RB→Space');
+  ok(mapGamepad(null).held.size === 0 && mapGamepad({ connected: false }).held.size === 0, 'null/déconnecté → vide');
+
+  // pollGamepad : détection de front (wasPressed une seule fois), isDown continu, getPads injectable.
+  const input = new Input(); // headless (pas de window) ne doit pas lancer
+  let current = pad({});
+  input.pollGamepad(() => [current]);
+  ok(!input.wasPressed('KeyF') && !input.isDown('KeyF'), 'LB relâché → rien');
+  current = pad({ 4: 1 });
+  input.pollGamepad(() => [current]);
+  ok(input.wasPressed('KeyF'), 'LB enfoncé → front wasPressed');
+  ok(input.isDown('KeyF'), 'LB maintenu → isDown');
+  input.endFrame();
+  input.pollGamepad(() => [current]);
+  ok(!input.wasPressed('KeyF') && input.isDown('KeyF'), 'toujours maintenu → pas de répétition, isDown persiste');
+  current = pad({});
+  input.pollGamepad(() => [current]);
+  ok(!input.isDown('KeyF'), 'LB relâché → isDown faux');
+  // Turbo (RB→Space, hold) + drive analogique via readDrive.
+  current = pad({ 5: 1 });
+  current.buttons[7].value = 1; current.buttons[7].pressed = true; // RT gaz
+  input.pollGamepad(() => [current]);
+  ok(input.isDown('Space'), 'RB → Space (turbo, hold)');
+  ok(input.readDrive().throttle === 1, `readDrive fusionne RT → throttle 1 (${input.readDrive().throttle})`);
+  input.endFrame();
+  // Repli numérique clavier quand la manette est neutre.
+  current = pad({});
+  input.pollGamepad(() => [current]); // gpThrottle/gpSteer à 0
+  input.setVirtual('ArrowUp', true);
+  ok(input.readDrive().throttle === 1, 'repli clavier : ArrowUp → throttle 1');
+  input.setVirtual('ArrowUp', false);
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);

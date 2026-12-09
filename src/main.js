@@ -486,6 +486,7 @@ function frame(now) {
 }
 
 function frameBody(now, dt) {
+  input.pollGamepad(); // idée 8 : manette — poll avant toute lecture clavier/touch
   // Idée 4 : modificateur de manche dérivé du seed — même seed = même événement
   // sur tous les écrans, sans changement de protocole.
   currentEvent = eventForSeed(world.seed);
