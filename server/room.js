@@ -161,12 +161,23 @@ class Room {
         break;
       }
 
-      case 'vehicle':
+      case 'vehicle': {
         // Garage selection changed. Remembered for the next countdown even
         // without re-readying, so everyone draws the car this player picked.
-        p.vehicleId = typeof msg.vehicleId === 'string' ? msg.vehicleId.slice(0, 32) : p.vehicleId;
+        const picked = typeof msg.vehicleId === 'string' ? msg.vehicleId.slice(0, 32) : p.vehicleId;
+        if (picked !== p.vehicleId) {
+          p.vehicleId = picked;
+          // A new pick invalidates the previous confirmation: the lobby chip ✓
+          // is driven by this flag, so keeping it true would show ✓ for a car
+          // the player never confirmed — and the everyone-confirmed fast start
+          // would count it. Every client path already mirrors this locally
+          // (garage.localReady = false on keyboard/touch/tap selection change);
+          // this keeps the server broadcast honest. Re-confirm with {t:'ready'}.
+          if (p.ready) p.ready = false;
+        }
         for (const q of this.players.values()) this.sendLobbyTo(q);
         break;
+      }
 
       case 'draw': {
         // Shared fairness draw (point 1): the server picks ONE family for the

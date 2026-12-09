@@ -109,6 +109,34 @@ check(true, 'ready message updates the lobby (Alice -> tank)');
 C.send({ t: 'vehicle', vehicleId: 'dodge-viper' }); // changed pick without re-readying
 await B.next((m) => m.t === 'lobby' && m.players.find((p) => p.id === C.id)?.vehicleId === 'dodge-viper');
 check(true, 'vehicle change without ready updates the lobby (Carol -> bus)');
+
+// ---- confirmation is per-player and honest (idea 4) ----------------------------
+// Alice confirmed above (first ready of the round -> confirm window open,
+// confirmUntil visible to everyone). Changing the pick must invalidate that
+// confirmation: the lobby chip ✓ is driven by the server's per-player `ready`,
+// so a stale true would show ✓ for a car the player never confirmed — and the
+// everyone-confirmed fast start would count it. Every client path already drops
+// localReady on a selection change; the server must broadcast the same truth.
+B.clear(); // drop stale lobbies before waiting for the fresh one
+A.send({ t: 'vehicle', vehicleId: 'ae86' });
+const lobVeh = await B.next((m) => m.t === 'lobby' && m.players.find((p) => p.id === A.id)?.ready === false);
+check(lobVeh.players.find((p) => p.id === A.id)?.vehicleId === 'ae86',
+  'pick change after ready shows the new car in the lobby');
+check(lobVeh.players.find((p) => p.id === A.id)?.ready === false,
+  'pick change invalidates the confirmation (chip ✓ drops, server ready=false)');
+check(lobVeh.confirmUntil > 0, 'confirm countdown stays visible while the window is open');
+// Picking the old car back does NOT re-arm the confirmation — the player must
+// press confirm again. Re-confirming works.
+B.clear();
+A.send({ t: 'vehicle', vehicleId: 'mclaren-f1' });
+await B.next((m) => m.t === 'lobby' && m.players.find((p) => p.id === A.id)?.vehicleId === 'mclaren-f1'
+  && m.players.find((p) => p.id === A.id)?.ready === false);
+check(true, 'picking the old car back does not re-arm ready');
+B.clear();
+A.send({ t: 'ready' });
+await B.next((m) => m.t === 'lobby' && m.players.find((p) => p.id === A.id)?.ready === true);
+check(true, 're-confirmation after a pick change re-arms ready');
+
 [A, B, C].forEach((c) => c.clear()); // only round messages from here on
 
 A.send({ t: 'start' });

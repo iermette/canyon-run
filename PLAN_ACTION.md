@@ -279,12 +279,31 @@ oscillateur par bip) avec mock AudioContext + stub `fetch` (déterministe, aucun
 **Constat prep** : `garage.js` a déjà `confirmUntil` + countdown dans la barre d'action + ✓ par
 joueur dans les chips → peut-être à vérifier/étendre plutôt que créer.
 
-- [ ] Fichiers : `src/garage.js` (vérifier `confirmUntil`, countdown, ✓), `server/room.js`
+- [x] Fichiers : `src/garage.js` (vérifier `confirmUntil`, countdown, ✓), `server/room.js`
   (diffuser `confirmUntil` + état confirmations) si manquant.
-- [ ] Étapes : vérifier que le client affiche la liste confirmée + le temps restant ; sinon
+- [x] Étapes : vérifier que le client affiche la liste confirmée + le temps restant ; sinon
   étendre la diffusion serveur et l'affichage client.
-- [ ] Critère : le lobby montre qui a confirmé et le countdown ; cohérent serveur/client.
-- [ ] Test : `tests/improvements.mjs` / `tests/multiplayer.mjs` — lobby confirmation state.
+- [x] Critère : le lobby montre qui a confirmé et le countdown ; cohérent serveur/client.
+- [x] Test : `tests/improvements.mjs` / `tests/multiplayer.mjs` — lobby confirmation state.
+
+> **Livrée.** Constat prep confirmé : le client avait déjà tout, le serveur était le seul
+désaccordé. `garage.js` dessine le ✓ par joueur dans les chips depuis `p.ready` (entrée du
+broadcast serveur), la barre d'action affiche le countdown `confirmUntil` + l'état
+CONFIRMÉ ✓ (EN ATTENTE…) / VALIDER MA VOITURE, et les trois chemins de sélection (clavier
+`garage.js`, drag tactile, tap `main.js`) posent déjà `localReady = false` — le commentaire
+de `main.js` dit littéralement « new selection: my 'ready' is stale ». Seul `case 'vehicle'`
+de `server/room.js` gardait `ready` vrai après un changement de voiture : le chip ✓ restait
+affiché à tout le monde pour une voiture jamais confirmée, et le démarrage anticipé « tout
+le monde a confirmé » comptait cette confirmation périmée. Correctif chirurgical : si le pick
+change vraiment (`picked !== p.vehicleId`), `ready` retombe à `false` — le broadcast suit la
+vérité du client, et `setLobby` sait déjà le propager (`if (me && !me.ready) this.localReady
+= false`). Re-sender le même id = no-op (pas de reset parasite). Tests : 5 vérifications dans
+`tests/multiplayer.mjs`, insérées entre le ready flow existant et le `start` — changement de
+pick après ready (nouvelle voiture visible dans le lobby + ✓ tombe côté broadcast +
+`confirmUntil` toujours visible), re-pick de l'ancienne voiture ne ré-arme pas ready,
+re-confirmation ré-arme ready ; les 45 checks MP préexistants (Carol sans ready, reset des
+ready flags par manche, countdown, scoreboard) restent verts en isolation comme dans la suite
+complète `npm test` (11 maillons, `smoke: OK`).
 
 ---
 
