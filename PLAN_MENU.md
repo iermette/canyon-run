@@ -192,16 +192,33 @@ existe déjà, figé ligne 196 — l'idée l'ouvre en cycle + ajoute les favoris
 
 **But** : refaire la même catégorie (nouveau seed) sans qu'elle soit retirée du pool.
 
-- [ ] Fichiers : `server/room.js` (`nextRound(rematch)` + action client `'rematch'`),
+- [x] Fichiers : `server/room.js` (`nextRound(rematch)` + action client `'rematch'`),
   `src/main.js` (2e bouton REVANCHE sur le scoreboard + branche input scoring),
   `tests/multiplayer.mjs`.
-- [ ] Étapes : côté serveur : si `rematch`, `drawFamily` est ignoré (la catégorie stay dans le
+- [x] Étapes : côté serveur : si `rematch`, `drawFamily` est ignoré (la catégorie stay dans le
   pool), nouveau seed tiré, reset des joueurs, broadcast lobby comme `nextRound` ; côté client :
   bouton + touche (R) envoient `{t:'rematch'}` ; « Suivant » inchangé (élimination + re-tirage).
-- [ ] Critère : revanche = même famille, seed différent, ready remis à false pour tout le monde ;
+- [x] Critère : revanche = même famille, seed différent, ready remis à false pour tout le monde ;
   Suivant = comportement actuel exact ; spectateurs inclus dans le broadcast.
-- [ ] Test : `tests/multiplayer.mjs` — 2 manches : revanche (famille identique, seed changé,
+- [x] Test : `tests/multiplayer.mjs` — 2 manches : revanche (famille identique, seed changé,
   ✓ tombés) puis Suivant (famille tirée du pool restant, élimination appliquée).
+
+> **Livrée.** Rien d'écarté des étapes. Serveur : action `'rematch'` (garde phase `scoring`,
+> comme `next`) appelle `nextRound(true)` — `drawFamily()` ignoré (la catégorie reste dans le
+> pool), nouveau seed, reset des joueurs, lobby + `{t:'family'}` broadcastés par les mêmes
+> chemins que `nextRound` (`sendLobbyTo` / `broadcast` couvrent tout `this.players` — pas de
+> rôle spectateur distinct, donc « inclus dans le broadcast » structurellement vrai). Client :
+> `scoreButtons(w, h)` — géométrie partagée entre `drawScoreboard` et le handler clic (le
+> hit-test ne peut pas dériver du dessiné) : SUIVANT plein ambré + REVANCHE contour ambré,
+> légendes par touche (« Entrée : suivant » / « R : revanche »). Clic dans le rectangle
+> Revanche → `{t:'rematch'}`, ailleurs sur le tableau → `{t:'next'}` (inchangé) ; clavier R →
+> rematch, Entrée/Espace/N → next. Tests : `tests/multiplayer.mjs` — helper `raceOneRound(seed)`
+> (start → fenêtre circuit → config du décidez → countdown → go → deux finishes + un quit →
+> ending → scoreboard) rejoué deux fois : manche 1 finie sur `rematch` (famille identique,
+> `room.family` inchangé, seed nouveau, tous les ✓ tombés, le broadcast family porte la même
+> catégorie), manche 2 finie sur `next` (famille tirée du pool restant ≠ catégorie rematched,
+> seed nouveau, ready tombés — Suivant au comportement exact après une revanche). 8 assertions
+> nouvelles ; isolé vert puis `npm test` complet vert (`smoke: OK`).
 
 ## M7 — Retour unifié + pile d'overlays
 

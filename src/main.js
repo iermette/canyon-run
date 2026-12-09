@@ -355,7 +355,15 @@ canvas.addEventListener('click', (e) => {
   if (settingsOpen) return; // idée 2 : le modal réglages intercepte — aucun clic ne passe dessous
   if (touch.consumeDrag()) return; // a list drag-scroll just ended — not a tap
   if (phase === 'intro') { introGesture(); return; }
-  if (phase === 'scoring') { net.send({ t: 'next' }); return; } // "Suivant": back to the menu
+  if (phase === 'scoring') {
+    // Two exits (idea 6): the "Revanche" button replays the same category,
+    // anywhere else on the board is "Suivant" -> the server sends the next lobby.
+    const btn = scoreButtons(canvas.width / dpr, canvas.height / dpr).rematch;
+    if (e.clientX >= btn.x && e.clientX <= btn.x + btn.w
+      && e.clientY >= btn.y && e.clientY <= btn.y + btn.h) net.send({ t: 'rematch' });
+    else net.send({ t: 'next' });
+    return;
+  }
   if (phase === 'circuit') { dispatchCircuitAction(circuitMenu.handleClick(e.clientX, e.clientY)); return; }
   if (phase === 'racing') {
     // No keyboard on a phone: tapping anywhere after finishing goes to the garage.
@@ -774,7 +782,10 @@ function frameBody(now, dt) {
   } else if (phase === 'scoring') {
     // The shared scoreboard is up: Enter/Space/N (or the "Suivant" click)
     // ends the round for everyone -> the server sends the next lobby.
-    if (input.wasPressed('Enter') || input.wasPressed('Space') || input.wasPressed('KeyN')) {
+    // R (or the "Revanche" click) replays the SAME category with a fresh seed.
+    if (input.wasPressed('KeyR')) {
+      net.send({ t: 'rematch' });
+    } else if (input.wasPressed('Enter') || input.wasPressed('Space') || input.wasPressed('KeyN')) {
       net.send({ t: 'next' });
     }
   }
@@ -1256,8 +1267,25 @@ function drawPodium(ctx, w, yTop, ph, entries) {
   ctx.restore();
 }
 
+// The scoreboard's two buttons (idea 6): "Suivant" keeps the series going (the
+// wheel eliminates the raced category) and "Revanche" replays the SAME
+// category with a fresh seed. Shared by drawScoreboard and the click handler
+// so the hit-test can never drift from what is drawn.
+function scoreButtons(w, h) {
+  const gap = 16;
+  const bw = Math.min(200, (w - 40 - gap) / 2);
+  const x0 = (w - (2 * bw + gap)) / 2;
+  const by = h - 46 - 30;
+  return {
+    bw, bh: 46, by,
+    next: { x: x0, y: by, w: bw, h: 46 },
+    rematch: { x: x0 + bw + gap, y: by, w: bw, h: 46 },
+  };
+}
+
 // The shared scoreboard (phase 'scoring'): results sorted by finish order +
-// cumulative totals, for every racer in the room. "Suivant" ends the round.
+// cumulative totals, for every racer in the room. "Suivant" ends the round,
+// "Revanche" replays the same category (idea 6).
 function drawScoreboard(ctx, w, h, data, meId) {
   if (!data) return;
   const short = (id) => { const v = vehicleById(id); return v ? v.short : '?'; };
@@ -1373,7 +1401,7 @@ function drawScoreboard(ctx, w, h, data, meId) {
 
   const me = data.totals ? data.totals[meId] : null;
   if (me) {
-    // Clamped above the "Suivant" button so a long table can't push it off-screen.
+    // Clamped above the exit buttons so a long table can't push them off-screen.
     const cy = Math.min(top + maxRows * rowH + 24, h - 46 - 30 - 16);
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
     ctx.fillRect(0.04 * w, cy - 14, 0.92 * w, 20);
@@ -1382,18 +1410,28 @@ function drawScoreboard(ctx, w, h, data, meId) {
     ctx.fillText(`Ton cumul : ${me.points} pts · ${me.wins} victoire(s) · ${me.races} course(s)`, 0.05 * w, cy);
   }
 
-  // "Suivant" button (any click / Enter also works).
-  const bw = 200, bh = 46;
-  const bx = w / 2 - bw / 2, by = h - bh - 30;
+  // Two exits (idea 6), keyboard AND touch (skill: no keyboard-only action):
+  // "Suivant" keeps the series going, "Revanche" replays the same category
+  // with a fresh seed. Same geometry scoreButtons() hit-tests.
+  const btn = scoreButtons(w, h);
+  const by = btn.by;
   ctx.fillStyle = '#f5a623';
-  ctx.fillRect(bx, by, bw, bh);
+  ctx.fillRect(btn.next.x, by, btn.bw, btn.bh);
   ctx.fillStyle = '#10131a';
   ctx.font = 'bold 18px "Courier New", monospace';
   ctx.textAlign = 'center';
-  ctx.fillText('SUIVANT', w / 2, by + bh / 2 + 7);
+  ctx.fillText('SUIVANT', btn.next.x + btn.bw / 2, by + btn.bh / 2 + 7);
+  // Revanche: outlined amber — the secondary exit, one tap from Suivant.
+  ctx.strokeStyle = '#f5a623';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(btn.rematch.x + 1, by + 1, btn.bw - 2, btn.bh - 2);
+  ctx.fillStyle = '#f5a623';
+  ctx.fillText('REVANCHE', btn.rematch.x + btn.bw / 2, by + btn.bh / 2 + 7);
+  // Per-button captions: which key drives which button.
   ctx.fillStyle = '#8b93a7';
   ctx.font = '12px "Courier New", monospace';
-  ctx.fillText('clique (ou Entrée) — la roue retire une catégorie', w / 2, by + bh + 20);
+  ctx.fillText('Entrée : suivant', btn.next.x + btn.bw / 2, by + btn.bh + 20);
+  ctx.fillText('R : revanche', btn.rematch.x + btn.bw / 2, by + btn.bh + 20);
   ctx.restore();
 }
 

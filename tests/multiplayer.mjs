@@ -250,6 +250,54 @@ check(recOld.entries.length === 2
   'records persist per-circuit after the round (in-memory store, shared)');
 A.clear();
 
+// ---- rematch (idea 6): same category, fresh seed ------------------------------------
+// Two more full rounds. The first ends on a "rematch" request: the category
+// must stick (no drawFamily — it stays in the pool), the seed must change and
+// every ready flag must drop. The second ends on "Suivant": the rematched
+// category is eliminated exactly like any raced one, so "Suivant" keeps its
+// exact behaviour after a rematch.
+const famSticky = room.family; // the category the 'next' above drew
+async function raceOneRound(circuitSeed) {
+  [A, B, C].forEach((c) => c.clear()); // drop the previous round's chatter
+  A.send({ t: 'start' });
+  const circ = await Promise.all([A.next((m) => m.t === 'circuit' && !m.done), B.next((m) => m.t === 'circuit' && !m.done), C.next((m) => m.t === 'circuit' && !m.done)]);
+  const decider = circ[0].deciderId === A.id ? A : circ[0].deciderId === B.id ? B : C;
+  decider.send({ t: 'circuit', config: { seed: circuitSeed, length: 9500, density: 0.5, difficulty: 0.5 } });
+  await Promise.all([A.next((m) => m.t === 'countdown'), B.next((m) => m.t === 'countdown'), C.next((m) => m.t === 'countdown')]);
+  await Promise.all([A.next((m) => m.t === 'go', COUNTDOWN_MS + 4000), B.next((m) => m.t === 'go'), C.next((m) => m.t === 'go')]);
+  // First finish starts the grace; everyone done -> the synchronized ending.
+  A.send({ t: 'finish', time: 50 });
+  await B.next((m) => m.t === 'finished' && m.id === A.id);
+  B.send({ t: 'finish', time: 51 });
+  C.send({ t: 'quit' });
+  await A.next((m) => m.t === 'ending');
+  await A.next((m) => m.t === 'scoreboard', ENDING_MS + 4000);
+}
+
+await raceOneRound(555);
+const seedBefore = room.seed;
+A.clear(); B.clear(); C.clear(); // drop the round chatter before the rematch
+A.send({ t: 'rematch' });
+const lobR = await B.next((m) => m.t === 'lobby' && m.phase === 'lobby');
+check(lobR.players.length === 3, 'rematch: everyone is back in the lobby');
+check(lobR.family === famSticky, `rematch: the category sticks (${lobR.family} == ${famSticky})`);
+check(room.family === famSticky, 'room.family unchanged by a rematch');
+check(room.seed !== seedBefore, `rematch: fresh seed rolled (${seedBefore} -> ${room.seed})`);
+check(lobR.players.every((p) => p.ready === false), 'rematch: every ready flag dropped');
+const famR = await C.next((m) => m.t === 'family');
+check(famR.id === famSticky, 'rematch: the family broadcast carries the same category');
+
+// Race the rematched category again, then "Suivant" must still eliminate it.
+await raceOneRound(666);
+const seedBefore2 = room.seed;
+A.clear(); B.clear(); C.clear();
+A.send({ t: 'next' });
+const lobN = await B.next((m) => m.t === 'lobby' && m.phase === 'lobby');
+check(lobN.family !== famSticky, `Suivant after a rematch still eliminates the category (${famSticky} -> ${lobN.family})`);
+check(room.seed !== seedBefore2, 'Suivant after a rematch: fresh seed as before');
+check(lobN.players.every((p) => p.ready === false), 'Suivant after a rematch: ready flags dropped (unchanged behaviour)');
+A.clear();
+
 // ---- ghost cleanup (silent death) ---------------------------------------------------
 // A peer that completes the WS handshake and then goes silent (killed browser):
 // liveness must drop it so it doesn't linger as a ghost player.

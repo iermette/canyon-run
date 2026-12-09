@@ -272,6 +272,13 @@ class Room {
         this.nextRound();
         break;
 
+      case 'rematch':
+        // Idea 6: replay the SAME category with a fresh seed — no drawFamily,
+        // the raced category stays in the pool for the next "Suivant".
+        if (this.phase !== 'scoring') return;
+        this.nextRound(true);
+        break;
+
       case 'records': {
         // Read-only query: which records already exist for this (candidate)
         // circuit config? The circuit menu shows them while a circuit is set.
@@ -510,9 +517,13 @@ class Room {
     });
   }
 
-  // ---- "next": everyone back to the menu, wheel removes a category --------------
+  // ---- "next"/"rematch": everyone back to the menu (new category, or the same one) ----
 
-  nextRound() {
+  // `rematch` (idea 6) replays the current category instead of drawing the
+  // next one: drawFamily() is skipped, so the raced category stays in the
+  // pool and only the seed is re-rolled. Everything else is identical — grid
+  // reset, per-player ready cleared, fresh shared track, lobby re-broadcast.
+  nextRound(rematch = false) {
     if (this.phase !== 'scoring') return;
     this.cancelTimers();
     this.results = [];
@@ -526,17 +537,19 @@ class Room {
     this.circuitDeadline = 0;
     this.circuitConfig = null;
     if (this.circuitTimer) { clearTimeout(this.circuitTimer); this.circuitTimer = null; }
-    this.drawFamily(); // the wheel turns: the raced category is eliminated, fresh draw
+    // A rematch keeps the current category: only "Suivant" eliminates it and
+    // draws a fresh one from the pool.
+    if (!rematch) this.drawFamily(); // the wheel turns: the raced category is eliminated, fresh draw
     this.seed = ((Math.random() * 0x7fffffff) | 1); // fresh shared track (fallback)
     this.phase = 'lobby';
     for (const p of this.players.values()) { p.ready = false; this.totals.delete(p.id); }
 
     // Everyone back to the menu at once, on the same (new) category.
     for (const q of this.players.values()) this.sendLobbyTo(q);
-    // Re-spin the wheel on every screen to the new family. The lobby above
+    // Re-spin the wheel on every screen to the round's family. The lobby above
     // carries it, but only this message makes applyFamily() reset wheelDone so
-    // each garage goes back to the roulette and spins to the drawn category
-    // (the raced one was eliminated by drawFamily()).
+    // each garage goes back to the roulette and spins to the drawn category —
+    // the freshly drawn one after "Suivant", the same one replayed by a rematch.
     this.broadcast({ t: 'family', id: this.family });
   }
 
