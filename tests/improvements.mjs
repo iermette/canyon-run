@@ -20,7 +20,7 @@ import { Pause, PauseMenu } from '../src/pause.js';
 import { TitleMusic } from '../src/titlemusic.js';
 import { SettingsStore, SettingsMenu, SETTINGS_ITEMS, SETTINGS_STEP, SETTINGS_DEFAULTS, SETTINGS_KEY, playItemSample, settingsZones, SETTINGS_SECTIONS, sectionOf } from '../src/settings.js';
 import { minimapBox, fitProjection, nextCheckpointS, arrowFor, drawMinimap } from '../src/minimap.js';
-import { RecordsStore, vehicleKey, fmtDelta, starRow, circuitLabel } from '../src/records.js';
+import { RecordsStore, vehicleKey, circuitKey, fmtDelta, starRow, circuitLabel, recordsRows, circuitKeyLabel } from '../src/records.js';
 import { Garage, chipVehicleShort } from '../src/garage.js';
 import { CircuitMenu } from '../src/circuitmenu.js';
 import { shouldRepeat, RepeatTracker, holdSteps } from '../src/repeat.js';
@@ -1494,6 +1494,81 @@ console.log('\n-- M9 : menu options — reset aux défauts, échantillon, Entré
   menu.setSection(2);
   ok(menu.handleClick(cx(zA.rows[0].minus), cy(zA.rows[0].minus), W, H) === null,
     'H3 clic : en JEU, ancienne zone AUDIO → null (zones recalculées par section)');
+}
+
+// ---------------------------------------------------------------------------
+// H9 (PLAN_HUB) — écran RECORDS : helpers purs de src/records.js (recordsRows
+// tri/meilleur temps dabord, libellé circuit dérivé de la clé, short voiture par
+// résolveur injecté, 👻 fantôme, purge corruptions, lecture seule) +
+// circuitKeyLabel. Le câblage main.js (pile, clic, rendu) suit la convention
+// H6 — vérification navigateur au test conjoint de fin de chantier.
+// ---------------------------------------------------------------------------
+{
+  const fake = { get: (k) => (k === 'classic' ? { samples: [{ x: 0 }] } : null) };
+
+  // -- Store vide → [] (critère « aucun record ») --
+  ok(recordsRows(new RecordsStore(null)).length === 0, 'H9 rows : store vide → aucune ligne');
+  ok(recordsRows(null).length === 0 && recordsRows({}).length === 0, 'H9 rows : store null/vide → [] défensif');
+
+  // -- circuitKeyLabel : classique, clé reconstruite, clés corrompues → brute --
+  ok(circuitKeyLabel('classic') === 'Circuit classique', 'H9 libellé : classic → Circuit classique');
+  const cfg7 = { seed: 7, length: 9000, biomes: ['canyon', 'forest'], density: 1, difficulty: 1 };
+  ok(circuitKeyLabel(circuitKey(cfg7)) === circuitLabel(cfg7), 'H9 libellé : clé config → même libellé que circuitLabel(config)');
+  ok(circuitKeyLabel('abc:9000:canyon:1:1') === 'abc:9000:canyon:1:1', 'H9 libellé : seed corrompu → clé brute (jamais crash)');
+  ok(circuitKeyLabel('1:2:3') === '1:2:3' && circuitKeyLabel('') === '' && circuitKeyLabel(null) === '', 'H9 libellé : forme inattendue/vide → brute ou vide');
+
+  // -- Tri, rangs, voitures, fantômes --
+  const store = new RecordsStore(null);
+  store.recordForVehicle('classic', 'ae86', 'Alice', 50);
+  store.recordForVehicle('classic', 'ae86', 'Bob', 30);
+  store.record('classic', 'Cara', 40);
+  const rows = recordsRows(store, fake, (id) => id.toUpperCase());
+  ok(rows.length === 3, 'H9 rows : 3 entrées → 3 lignes');
+  ok(rows.map((r) => r.time).join(',') === '30,40,50', 'H9 rows : triées du meilleur temps au pire');
+  ok(rows.map((r) => r.rank).join(',') === '1,2,3', 'H9 rows : rangs 1..n après tri');
+  ok(rows[0].vehicleId === 'ae86' && rows[0].vehicle === 'AE86', 'H9 rows : short voiture via résolveur injecté');
+  ok(rows[1].vehicleId === null && rows[1].vehicle === null, 'H9 rows : ligne circuit seul → pas de voiture');
+  ok(rows[0].name === 'Bob' && rows[0].date === new Date().toISOString().slice(0, 10), 'H9 rows : nom + date du jour (recordForVehicle pose la date)');
+  ok(rows.every((r) => r.circuit === 'Circuit classique'), 'H9 rows : circuit libellé sur chaque ligne');
+  ok(rows.every((r) => r.ghost === true), 'H9 rows : 👻 quand un fantôme existe pour le circuit');
+  ok(recordsRows(store, null).every((r) => r.ghost === false), 'H9 rows : sans ghosts → 👻 faux partout');
+  ok(recordsRows(store, { get: () => null }).every((r) => r.ghost === false), 'H9 rows : ghosts sans marqueur → 👻 faux');
+  ok(recordsRows(store)[0].vehicle === 'ae86', 'H9 rows : sans résolveur → short = id brut');
+
+  // -- Lecture seule : le store nest pas muté --
+  const snap = JSON.stringify(store.data);
+  recordsRows(store, fake);
+  ok(JSON.stringify(store.data) === snap, 'H9 rows : lecture seule — le store nest pas muté');
+
+  // -- Clé config (non classic) : libellé parsé + voiture --
+  const store2 = new RecordsStore(null);
+  store2.recordForVehicle(circuitKey(cfg7), 'rx7', 'Zed', 55.5);
+  const r2 = recordsRows(store2, null, (id) => id.toUpperCase());
+  ok(r2.length === 1 && r2[0].circuit === circuitLabel(cfg7), 'H9 rows : clé config → libellé circuit parsé');
+  ok(r2[0].vehicleId === 'rx7' && r2[0].vehicle === 'RX7' && r2[0].ghost === false, 'H9 rows : clé voiture → id + short, 👻 faux (circuit sans fantôme)');
+
+  // -- Store corrompu : jamais crasher, seules les bonnes lignes survivent --
+  const bad = new RecordsStore(null);
+  bad.data = {
+    'classic': { byName: {
+      ok1: { name: 'Ok', time: 42.5, date: '2026-12-04' },
+      nan: { name: 'Nan', time: 'pas un nombre', date: '2026-12-05' },
+      null1: null,
+    } },
+    'casse': null,
+    'vide': {},
+  };
+  const brows = recordsRows(bad, fake);
+  ok(brows.length === 1 && brows[0].name === 'Ok', 'H9 corrompu : temps NaN, entrée nulle, section vide → ignorées');
+  ok(brows[0].time === 42.5, 'H9 corrompu : temps numérique conservé tel quel (fmtTime reste au rendu)');
+  bad.data['classic'].byName.str = { name: 'Str', time: '47.25', date: null };
+  bad.data['classic'].byName.noname = { time: 41 };
+  const brows2 = recordsRows(bad, fake);
+  ok(brows2.length === 3, 'H9 corrompu : temps en chaîne numérique parsé (Number) → ligne conservée');
+  const srow = brows2.find((r) => r.name === 'Str');
+  ok(srow && srow.time === 47.25 && srow.date === '—', 'H9 corrompu : chaîne parsée + date manquante → « — »');
+  const nrow = brows2.find((r) => r.time === 41);
+  ok(nrow && nrow.name === 'Pilot', 'H9 corrompu : nom manquant → « Pilot »');
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);

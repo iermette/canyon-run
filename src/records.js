@@ -33,6 +33,69 @@ export function circuitLabel(config) {
   return `#${config.seed} · ${chain} · ${len}`;
 }
 
+// H9 : libellé humain d'une CLÉ de circuit déjà stockée (l'écran records lit le
+// store, pas les configs). 'classic' → label classique ; clé 'seed:length:biomes:
+// density:difficulty' reconstruite en config factice → circuitLabel ; toute autre
+// forme (seed/coupe corrompus, nombre de segments inattendu) → la clé brute.
+// Ne crash jamais — un store localStorage peut contenir n'importe quoi.
+export function circuitKeyLabel(key) {
+  if (key == null) return '';
+  const k = String(key);
+  if (!k) return '';
+  if (k === 'classic') return 'Circuit classique';
+  const parts = k.split(':');
+  if (parts.length === 5) {
+    const seed = Number(parts[0]);
+    const length = Number(parts[1]);
+    const density = Number(parts[3]);
+    const difficulty = Number(parts[4]);
+    if (Number.isFinite(seed) && Number.isFinite(length) && Number.isFinite(density) && Number.isFinite(difficulty)) {
+      const biomes = parts[2] ? parts[2].split('+') : [];
+      return circuitLabel({ seed, length, biomes, density, difficulty });
+    }
+  }
+  return k;
+}
+
+// H9 : lignes de l'écran RECORDS — lecture seule, purge corruptions, tri et
+// numérotation. PUR : aucun DOM, aucun import lourd — le serveur partage ce
+// module et vehicles.js tire les sprites, donc le short voiture arrive par
+// résolveur injecté (`vehicleShort(id)`, défaut : l'id brut). `ghosts` = un
+// GhostStore (ou tout objet { get(key) }) ou null : la ligne porte 👻 quand un
+// fantôme existe pour ce circuit.
+// Retour : [{ rank, key, circuit, vehicleId, vehicle, name, time, date, ghost }]
+// triées meilleur temps d'abord ; [] si store vide/corrompu.
+export function recordsRows(store, ghosts = null, vehicleShort = null) {
+  if (!store || !store.data || typeof store.data !== 'object') return [];
+  const rows = [];
+  for (const [key, e] of Object.entries(store.data)) {
+    if (!e || !e.byName || typeof e.byName !== 'object') continue; // section corrompue → ignorée
+    const ks = String(key);
+    const sep = ks.indexOf('::');
+    const circuitPart = sep === -1 ? ks : ks.slice(0, sep);
+    const vehicleId = sep === -1 ? '' : ks.slice(sep + 2);
+    const circuit = circuitKeyLabel(circuitPart);
+    const ghost = !!(ghosts && typeof ghosts.get === 'function' && ghosts.get(circuitPart));
+    for (const entry of Object.values(e.byName)) {
+      if (!entry) continue; // entrée nulle → ignorée
+      const time = Number(entry.time);
+      if (!Number.isFinite(time)) continue; // temps corrompu → ligne ignorée
+      rows.push({
+        key: ks,
+        circuit,
+        vehicleId: vehicleId || null,
+        vehicle: vehicleId ? (vehicleShort ? vehicleShort(vehicleId) : vehicleId) : null,
+        name: entry.name || 'Pilot',
+        time,
+        date: entry.date || '—',
+        ghost,
+      });
+    }
+  }
+  rows.sort((a, b) => a.time - b.time);
+  return rows.map((r, i) => ({ rank: i + 1, ...r }));
+}
+
 // 42.5 -> '42.50s'
 export function fmtTime(t) { return t == null ? '—' : Number(t).toFixed(2) + 's'; }
 

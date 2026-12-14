@@ -16,7 +16,7 @@ import { Remotes } from './remotes.js';
 import { loadTextures } from './textures.js';
 import { drawDashboard, resetNeedles, engineRpm } from './speedometer.js';
 import { makeConfig } from './circuitgen.js';
-import { RecordsStore, circuitKey, circuitLabel, fmtTime, fmtDelta, starRow } from './records.js';
+import { RecordsStore, circuitKey, circuitLabel, fmtTime, fmtDelta, starRow, recordsRows } from './records.js';
 import { TitleMusic } from './titlemusic.js';
 // ---- improvement backlog (update_amelioration.md) ---------------------------------
 import { DriftScore, NEAR_MISS_POINTS } from './driftscore.js';    // idées 1+2 : score style + near-miss
@@ -359,6 +359,26 @@ function closeSettings() {
   applySettings();
 }
 applySettings();                                 // appliquer les valeurs persistées dès le démarrage
+// H9 : écran RECORDS — lecture seule (records perso soloRecords + marqueurs
+// fantômes ghostStore). Empilé comme settings : la pile H6 décide du retour ;
+// l'entrée est provisoire (KeyL depuis garage/picker) jusqu'au hub H1. Les
+// lignes sont figées à l'ouverture — l'écran n'écrit jamais (critère lecture
+// seule) ; le short voiture passe par un résolveur injecté (records.js reste pur).
+let recordsOpen = false;
+let recordsCursor = 0;
+let recordsList = [];
+function openRecords() {
+  recordsOpen = true;
+  recordsList = recordsRows(soloRecords, ghostStore, (id) => { const v = vehicleById(id); return v ? v.short : '?'; });
+  recordsCursor = 0;
+  nav.push('records', { from: phase });
+}
+function closeRecords() {
+  if (!nav.isTop('records')) return; // la pile décide : seul un records AU SOMMET se referme
+  recordsOpen = false;
+  recordsList = [];
+  nav.pop();
+}
 let draftActive = false;                   // idée 3 : aspiration active cette frame
 const nearMissSeen = new Map();             // idée 2 : index d'obstacle -> dernier bonus (ms)
 const popups = [];                          // idée 2 : textes "+150 FRÔLÉ" flottants (espace monde)
@@ -395,6 +415,11 @@ canvas.addEventListener('click', (e) => {
   tryLandscapeFullscreen();
   if (settingsOpen) { // H3 : le modal route les clics vers ses zones — plus de clic avalé (tap = un pas)
     dispatchSettingsAction(settingsMenu.handleClick(e.clientX, e.clientY, canvas.width / dpr, canvas.height / dpr));
+    return;
+  }
+  if (recordsOpen) { // H9 : lecture seule — seul le bouton RETOUR répond ; une ligne clicée = rien
+    const b = recordsLayout(canvas.width / dpr, canvas.height / dpr).back;
+    if (e.clientX >= b.x && e.clientX <= b.x + b.w && e.clientY >= b.y && e.clientY <= b.y + b.h) closeRecords();
     return;
   }
   if (touch.consumeDrag()) return; // a list drag-scroll just ended — not a tap
@@ -602,6 +627,11 @@ function frameBody(now, dt) {
     if (settingsAct === 'back') closeSettings(); // H6 : pop la pile — l'écran couvert (pause, picker…) reprend la main, curseurs préservés
     else if (settingsAct === 'reset') { settings.resetValues(); applySettings(); toasts.push(settingsResetToastText()); }
     else if (settingsAct === 'sample') playItemSample(settingsMenu.item, { engine: engineAudio, music: titleMusic });
+  } else if (recordsOpen) {
+    // H9 : écran lecture seule — ↑↓ curseur borné aux lignes, Échap/P/B retour (pile H6).
+    if (input.wasPressed('ArrowUp')) recordsCursor = Math.max(0, recordsCursor - 1);
+    if (input.wasPressed('ArrowDown') && recordsList.length) recordsCursor = Math.min(recordsList.length - 1, recordsCursor + 1);
+    if (escP) closeRecords();
   } else if (pause.on) {
     // M1 : menu pause navigable — le curseur pilote la reprise/options/quitter ;
     // Échap/P restent la reprise directe, G/O restent des raccourcis.
@@ -614,6 +644,8 @@ function frameBody(now, dt) {
     } else if (act === 'options') openSettings(); // idée 2 : options depuis la pause — H6 : la pile retient « pause »
   } else if (input.wasPressed('KeyO') && (phase === 'garage' || phase === 'circuit')) {
     openSettings(); // idée 2 : options depuis le picker — H6 : la pile retient la phase
+  } else if (input.wasPressed('KeyL') && (phase === 'garage' || phase === 'circuit')) {
+    openRecords(); // H9 : écran RECORDS — entrée provisoire jusqu'au hub (H1) ; même fenêtre que les options
   } else if (pause.hold(phase, gameState.state === State.PLAYING, escP)) {
     // M1 : à l'ouverture du menu, curseur remis en tête pour une entrée propre.
     pauseMenu.reset();
@@ -627,6 +659,7 @@ function frameBody(now, dt) {
     // Idée 2 : la phase a changé sous le modal (départ MP serveur, fin de manche) —
     // on le referme : il ne vit que depuis garage/circuit, ou une pause en course.
     if (settingsOpen && phase !== 'garage' && phase !== 'circuit') { settingsOpen = false; nav.clear(); } // H6 : aucun overlay ne survit au changement de phase
+    if (recordsOpen && phase !== 'garage' && phase !== 'circuit') { recordsOpen = false; nav.clear(); } // H9 : idem pour l'écran records
     if (phase === 'racing') { goFlashUntil = now + GO_FLASH_MS; camera.shake(16); engineAudio.countdownBeep(0); } // idée 9 : bip aigu au GO (solo et MP)
     if (phase === 'countdown') { countdownRevs.reset(); lastCountdownDigit = null; } // nouveau décompte : régime au ralenti + bips à venir
     if (phase !== 'countdown' && phase !== 'racing') engineAudio.silence(); // garage/menu/tableau : plus de moteur
@@ -634,8 +667,8 @@ function frameBody(now, dt) {
     phaseChangedAt = now;
   }
   // ---- update ----
-  if (settingsOpen) {
-    // idée 2 : le modal réglages a la main — aucune autre mise à jour de phase ce tour-ci
+  if (settingsOpen || recordsOpen) {
+    // idée 2 / H9 : le modal ou l'écran records a la main — aucune autre mise à jour de phase ce tour-ci
   } else if (phase === 'intro') {
     if (input.pressed.size > 0) introGesture(); // any key skips the intro
   } else if (phase === 'garage') {
@@ -954,6 +987,8 @@ function frameBody(now, dt) {
   toasts.draw(ctx, w, h);
   // Idée 2 : menu réglages — au-dessus de tout (garage, pause, scène gelée).
   if (settingsOpen) drawSettingsOverlay(ctx, w, h, settingsMenu, now);
+  // H9 : écran RECORDS — au-dessus de tout, comme les options (lecture seule).
+  if (recordsOpen) drawRecordsOverlay(ctx, w, h, recordsList, recordsCursor, now);
 }
 
 // ---- improvement backlog overlays (update_amelioration.md) ----------------------------
@@ -1196,6 +1231,96 @@ function drawSettingButton(ctx, rect, label, focused, wide) {
   ctx.font = `bold ${Math.round(wide ? rect.h * 0.4 : rect.h * 0.58)}px "Courier New", monospace`;
   ctx.fillStyle = focused ? '#ffd23e' : '#e6ebf5';
   ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2 + 1);
+}
+
+// H9 : géométrie de l'écran RECORDS — même famille que settingsZones (panneau
+// ambré, boutons du pied) mais la liste est de hauteur variable : la géométrie
+// vit ici, partagée entre le rendu et le hit-test du clic (convention
+// scoreButtons de main.js). Pur : w/h en entrée, rectangles en sortie.
+function recordsLayout(w, h) {
+  const fs = Math.max(13, Math.min(w * 0.028, h * 0.034)); // même échelle que settingsZones
+  const pw = Math.min(w * 0.92, 640);
+  const ph = Math.min(h * 0.82, 540);
+  const px = (w - pw) / 2;
+  const py = (h - ph) / 2;
+  const rowH = fs * 1.9;
+  const rowsTop = py + fs * 3.2;          // sous le titre du panneau
+  const rowsBottom = py + ph - fs * 5.8;  // laisse la place à l'indicateur de position + RETOUR
+  const view = Math.max(1, Math.floor((rowsBottom - rowsTop) / rowH));
+  const bw = Math.min(pw * 0.6, 220);
+  const bh = fs * 1.9;
+  return {
+    fs, rowH, view, rowsTop, rowsBottom,
+    panel: { x: px, y: py, w: pw, h: ph },
+    back: { x: px + (pw - bw) / 2, y: py + ph - bh - fs * 1.2, w: bw, h: bh },
+  };
+}
+
+// H9 : écran RECORDS — lecture seule. Lignes « #rang circuit · voiture · temps ·
+// date 👻 », fenêtre de lignes suivant le curseur (scroll borné à l'écran),
+// bouton RETOUR (clic/tactile) ; Échap/B pop la pile (câblage plus haut).
+// Store vide → message « aucun record ». Même identité 8-bit canyon que les options.
+function drawRecordsOverlay(ctx, w, h, rows, cursor, now) {
+  const z = recordsLayout(w, h);
+  ctx.save();
+  ctx.fillStyle = 'rgba(6,8,12,0.78)';
+  ctx.fillRect(0, 0, w, h);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  // Titre au-dessus du panneau (même motif que OPTIONS).
+  ctx.font = `bold ${Math.round(z.fs * 1.4)}px "Courier New", monospace`;
+  ctx.fillStyle = '#f5a623';
+  ctx.fillText('RECORDS', w / 2, z.panel.y - z.fs * 1.15);
+  // Panneau.
+  roundRectPath(ctx, z.panel.x, z.panel.y, z.panel.w, z.panel.h, 14);
+  ctx.fillStyle = 'rgba(10,12,16,0.96)';
+  ctx.fill();
+  ctx.strokeStyle = '#f5a623';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  if (!rows.length) {
+    // Critère H9 : store vide → message explicite, le RETOUR reste la seule issue.
+    ctx.font = `bold ${Math.round(z.fs)}px "Courier New", monospace`;
+    ctx.fillStyle = '#8fa3bf';
+    ctx.fillText('AUCUN RECORD ENCORE', w / 2, z.rowsTop + z.fs * 2);
+    ctx.font = `${Math.round(z.fs * 0.85)}px "Courier New", monospace`;
+    ctx.fillText('Termine une manche solo pour inscrire un temps', w / 2, z.rowsTop + z.fs * 3.6);
+  } else {
+    // Fenêtre de lignes : centrée sur le curseur, bornée à l'écran.
+    const start = Math.max(0, Math.min(rows.length - z.view, cursor - Math.floor(z.view / 2)));
+    const visible = rows.slice(start, start + z.view);
+    const pad = z.fs * 0.8;
+    ctx.textBaseline = 'middle';
+    visible.forEach((r, i) => {
+      const gi = start + i;
+      const y = z.rowsTop + z.rowH * (i + 0.5);
+      const focused = gi === cursor;
+      // Gauche : #rang circuit · voiture. Droite : temps · date 👻.
+      const left = `#${r.rank} ${r.circuit}${r.vehicle ? ' · ' + r.vehicle : ''}`;
+      const right = `${fmtTime(r.time)} · ${r.date}${r.ghost ? ' 👻' : ''}`;
+      ctx.font = `bold ${Math.round(z.fs)}px "Courier New", monospace`;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = focused ? '#ffd23e' : '#cfd6e6';
+      ctx.fillText((focused ? '▸ ' : '  ') + left, z.panel.x + pad, y);
+      ctx.textAlign = 'right';
+      ctx.fillText(right, z.panel.x + z.panel.w - pad, y);
+    });
+    // Position dans la liste quand elle dépasse l'écran (scroll lisible).
+    if (rows.length > z.view) {
+      ctx.textAlign = 'right';
+      ctx.font = `${Math.round(z.fs * 0.8)}px "Courier New", monospace`;
+      ctx.fillStyle = '#8fa3bf';
+      ctx.fillText(`${start + 1}–${Math.min(rows.length, start + z.view)} / ${rows.length}`, z.panel.x + z.panel.w - pad, z.rowsBottom + z.fs * 0.9);
+    }
+  }
+  // Bouton RETOUR (même composant que les options) + rappel clavier/manette.
+  drawSettingButton(ctx, z.back, 'RETOUR', false, true);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `${Math.round(z.fs * 0.82)}px "Courier New", monospace`;
+  ctx.fillStyle = '#8fa3bf';
+  ctx.fillText('↑↓ ligne · Échap/B retour', w / 2, z.panel.y + z.panel.h + z.fs * 1.3);
+  ctx.restore();
 }
 
 

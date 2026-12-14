@@ -241,16 +241,35 @@ animée à l'ouverture des sous-menus — le hub et les overlays se sentent « j
 **But** : un vrai écran depuis le hub : meilleurs temps par circuit × voiture (`RecordsStore`,
 clés `circuitKey`, ★) et marqueur fantôme (`GhostStore`) — le hub devient un vrai centre.
 
-- [ ] Fichiers : `src/records.js` (helper pur `recordsRows(store)` : lignes triées meilleures
+- [x] Fichiers : `src/records.js` (helper pur `recordsRows(store)` : lignes triées meilleures
   d'abord, libellé lisible du circuit dérivé de la clé, short voiture, 👻 si fantôme présent),
   `src/main.js` (écran RECORDS câblé sur la pile : liste scrollable au curseur, RETOUR),
   `tests/improvements.mjs`.
-- [ ] Étapes : entrées du store → lignes `[rang] circuit · voiture · temps · date` ; clé parseée
+- [x] Étapes : entrées du store → lignes `[rang] circuit · voiture · temps · date` ; clé parseée
   en libellé lisible (sinon clé brute, jamais de crash) ; scroll borné à l'écran ; curseur ↑↓ +
   clic sur une ligne = rien (lecture seule) ; RETOUR vers le hub.
-- [ ] Critère : store vide → message « aucun record » ; aucune régression du store existant ;
+- [x] Critère : store vide → message « aucun record » ; aucune régression du store existant ;
   lecture seule (pas d'écriture depuis cet écran).
-- [ ] Test : `recordsRows` pur (tri, libellés, 👻, store vide/corrompu).
+- [x] Test : `recordsRows` pur (tri, libellés, 👻, store vide/corrompu).
+
+> **Livrée.** `src/records.js` : helper pur `recordsRows(store, ghosts, vehicleShort)` — lignes
+> `#{rang} circuit · voiture · temps · date 👻` triées meilleur temps d'abord, rangs 1..n, purge
+> corruptions (temps NaN/chaîne non numérique, entrée nulle, section vide → ligne ignorée ; date
+> manquante → « — », nom manquant → « Pilot »), `ghosts.get(circuitPart)` → 👻 ; short voiture par
+> RÉSOLVEUR INJECTÉ (le module reste pur, jamais d'import de `vehicles.js`/sprites — #691), défaut :
+> l'id brut. Helper pur `circuitKeyLabel(key)` : « classic » → libellé classique ; clé config à 5
+> segments parsée → `circuitLabel(config)` ; toute autre forme (seed/coupe corrompus) → clé brute,
+> jamais de crash. `src/main.js` : état `recordsOpen`/`recordsList`/`recordsCursor` empilé sur la
+> pile H6 (`nav.push('records')`, `closeRecords` ne pop que si records AU SOMMET, purge au changement
+> de phase) ; géométrie pure partagée dessin↔tap `recordsLayout(w, h)` (panneau ambré, fenêtre de
+> lignes suivant le curseur bornée à l'écran, indicateur de position, bouton RETOUR même composant
+> que les options) ; `drawRecordsOverlay` lecture seule (store vide → « AUCUN RECORD ENCORE ») ;
+> clic/tap : seul RETOUR répond, une ligne clicée = rien ; clavier : ↑↓ curseur borné, Échap/P/B
+> pop. Entrée PROVISOIRE : `KeyL` depuis garage/picker (même fenêtre que les options) jusqu'au hub
+> H1 — « depuis le hub » arrivera avec le hub. `tests/improvements.mjs` : section H9 (25 assertions
+> — store vide/null, libellés classic/config/corrompus, tri+rangs, résolveur injecté/défaut, 👻
+> présent/absent, lecture seule store non muté, corruptions). Suite complète verte ; parcours
+> navigateur manuel différé au test conjoint de fin de chantier (comme H6/H3+H4).
 
 ## H10 — Écran AIDE / CONTRÔLES
 
