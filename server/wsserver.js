@@ -66,7 +66,15 @@ class WsServer {
     socket.on('end', () => this._teardown(conn)); // EOF without a close frame (tab closed, process killed)
     socket.on('close', () => this._teardown(conn));
     socket.on('error', () => this._teardown(conn));
-    onConnection(conn, req);
+    try {
+      onConnection(conn, req);
+    } catch (e) {
+      // Un handler qui lève ne doit pas emporter tout le serveur (un seul
+      // client malformé tuerait le lobby pour tout le monde) : on largue
+      // cette connexion et le serveur continue de servir les autres.
+      console.error('[ws] onConnection failed:', e);
+      this._teardown(conn);
+    }
   }
 
   _onData(conn, chunk) {
@@ -83,7 +91,16 @@ class WsServer {
   _dispatch(conn, frame) {
     switch (frame.opcode) {
       case 0x1: // text
-        if (conn.onmessage) conn.onmessage(Buffer.from(frame.payload).toString('utf8'));
+        if (conn.onmessage) {
+          try {
+            conn.onmessage(Buffer.from(frame.payload).toString('utf8'));
+          } catch (e) {
+            // Idem côté message : un message malformé ne doit pas tuer le
+            // process — on ferme seulement la connexion fautive.
+            console.error('[ws] message handler failed:', e);
+            this.close(conn);
+          }
+        }
         break;
       case 0x9: // ping -> pong with the same payload
         this.sendRaw(conn, Buffer.concat([Buffer.from([0x8a, frame.payload.length]), frame.payload]));
