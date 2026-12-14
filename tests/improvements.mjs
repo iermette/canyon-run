@@ -1693,5 +1693,27 @@ console.log('\n-- M9 : menu options — reset aux défauts, échantillon, Entré
   ok(hubGesture({ canUnlock: true, ready: true }).consume === false, 'H1 geste : thème déjà prêt → navigue');
 }
 
+// ---------------------------------------------------------------------------
+// Régression « page de connexion figée » : les raccourcis globaux O/L/H
+// (main.js) ne doivent pas voler les caractères des champs texte — l'écran
+// nom et le picker (recherche) consomment chaque frappe.
+console.log('\n-- textActive : saisie texte vs raccourcis globaux O/L/H --');
+{
+  const g = new Garage();
+  ok(g.textActive === true, 'garage : écran nom actif → textActive true (raccourcis inhibés)');
+  g.confirmName('michael');
+  ok(g.textActive === false, 'garage : nom confirmé, roue pas encore posée → textActive false');
+  g.wheelDone = true;
+  ok(g.textActive === true, 'garage : picker (champ recherche) → textActive true');
+
+  // L'écran nom avale o/l/h comme n'importe quel caractère : le draft les
+  // contient au lieu qu'un overlay s'ouvre en plein milieu de la saisie.
+  const g2 = new Garage();
+  const inp = { drainChars: () => 'olh', wasPressed: () => false };
+  g2.updateNameScreen(inp);
+  ok(g2.draftName === 'olh', 'garage : o/l/h tapés restent dans le nom (pas de vol par raccourci)');
+  ok(g2.textActive === true, 'garage : après frappe, écran nom toujours actif → raccourcis inhibés');
+}
+
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);
 process.exit(fails === 0 ? 0 : 1);

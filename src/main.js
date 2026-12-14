@@ -685,12 +685,15 @@ function frameBody(now, dt) {
       pause.reset();
       toGarage();
     } else if (act === 'options') openSettings(); // idée 2 : options depuis la pause — H6 : la pile retient « pause »
-  } else if (input.wasPressed('KeyO') && (phase === 'garage' || phase === 'circuit')) {
+  } else if (input.wasPressed('KeyO') && (phase === 'garage' || phase === 'circuit') && !garage.textActive) {
     openSettings(); // idée 2 : options depuis le picker — H6 : la pile retient la phase
-  } else if (input.wasPressed('KeyL') && (phase === 'garage' || phase === 'circuit')) {
+  } else if (input.wasPressed('KeyL') && (phase === 'garage' || phase === 'circuit') && !garage.textActive) {
     openRecords(); // H9 : écran RECORDS — entrée provisoire jusqu'au hub (H1) ; même fenêtre que les options
-  } else if (input.wasPressed('KeyH') && (phase === 'garage' || phase === 'circuit')) {
+  } else if (input.wasPressed('KeyH') && (phase === 'garage' || phase === 'circuit') && !garage.textActive) {
     openHelp(); // H10 : écran AIDE/CONTRÔLES — même fenêtre provisoire jusqu'au hub (H1) ; B (manette menu) = retour
+    // NB : garage.textActive garde O/L/H pour l'utilisateur qui tape (nom ou
+    // recherche) ; dans le picker les options/records/aide restent accessibles
+    // depuis le hub (avant partie) et le menu pause (options, via Échap).
   } else if (pause.hold(phase, gameState.state === State.PLAYING, escP)) {
     // M1 : à l'ouverture du menu, curseur remis en tête pour une entrée propre.
     pauseMenu.reset();

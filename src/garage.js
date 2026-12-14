@@ -438,6 +438,12 @@ export class Garage {
     return null;
   }
 
+  // Le nom et le picker (champ recherche) consomment chaque caractère frapper :
+  // les raccourcis globaux O/L/H (main.js) doivent les laisser passer, sinon
+  // taper un nom contenant o/l/h ouvre un overlay en plein milieu de la saisie
+  // (la « page de connexion figée » signalée par le joueur).
+  get textActive() { return !this.nameDone || this.wheelDone; }
+
   // Name entry screen: type characters, BackSpace deletes, ENTER confirms.
   updateNameScreen(input) {
     const typed = input.drainChars();
