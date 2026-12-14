@@ -91,33 +91,57 @@ statut de connexion visible (connexion… / connecté / échec + réessayer ou r
 **But** : chaque ligne cliquable/tappable — volumes par boutons −/+ (et glisser optionnel),
 « Réinitialiser » et « Retour » en vrais boutons ; le clavier/la manette restent un bonus.
 
-- [ ] Fichiers : `src/settings.js` (`handleClick(x, y, w, h)` → action `'adjust'`/`'back'`/`'reset'`/
+- [x] Fichiers : `src/settings.js` (`handleClick(x, y, w, h)` → action `'adjust'`/`'back'`/`'reset'`/
   `'sample'` avec zones géométriques partagées dessin↔hit-test ; getters de zones exportés purs),
   `src/main.js` (la branche `settingsOpen` du handler clic route vers `settingsMenu.handleClick`
   au lieu d'avaler), `tests/improvements.mjs`.
-- [ ] Étapes : zones par ligne (−/+ valeur, ligne = échantillon), boutons du pied (RÉINITIALISER,
+- [x] Étapes : zones par ligne (−/+ valeur, ligne = échantillon), boutons du pied (RÉINITIALISER,
   RETOUR) ; taps sur mobile inclus (le handler `touchstart` existant mappe déjà en `click`) ;
   `update(input)` clavier inchangé (bonus) ; applications live (`applySettings`) conservées.
-- [ ] Critère : parcours complet options possible sans clavier ; aucun clic avalé ; tap = un pas.
-- [ ] Test : hit-test par zone (dedans/dehors, chaque bouton), actions retournées exactes.
+- [x] Critère : parcours complet options possible sans clavier ; aucun clic avalé ; tap = un pas.
+- [x] Test : hit-test par zone (dedans/dehors, chaque bouton), actions retournées exactes.
 
 ## H4 — Options par sections
 
 **But** : regrouper les réglages en sections AUDIO / VISUEL / JEU pour rester lisible quand les
 options s'ajoutent (fantôme, minimap, aides de conduite…).
 
-- [ ] Fichiers : `src/settings.js` (sections portées par les items existants : musique+moteur →
+- [x] Fichiers : `src/settings.js` (sections portées par les items existants : musique+moteur →
   AUDIO, tremblement+flashs → VISUEL, reset → JEU ; onglets purs `sectionOf(item)`, curseur par
   section, `move` borné à la section), `src/main.js` (onglets cliquables + rendu), tests.
-- [ ] Étapes : rangée d'onglets en haut (cliquable/tappable, curseur ambré), lignes de la section
+- [x] Étapes : rangée d'onglets en haut (cliquable/tappable, curseur ambré), lignes de la section
   courante en dessous ; ↑ ↓ bornent dans la section, ← → restent valeurs ; la navigation clavier
   garde le travers global via les onglets (← → sur la rangée d'onglets change de section ? non —
   clavier : ↑↓ lignes, sections atteintes par clic/tap sur l'onglet ou par Tab ? **tranché : les
   onglets se naviguent au clavier avec Q/D ou en touchant l'onglet ; le clavier conserve ↑↓ pour
   les lignes de la section courante**).
-- [ ] Critère : chaque item reste atteignable au clavier ET au clic ; persistance inchangée ;
+- [x] Critère : chaque item reste atteignable au clavier ET au clic ; persistance inchangée ;
   réinitialisation traverse toutes les sections.
-- [ ] Test : `sectionOf` pur, move borné par section, hit-test des onglets, curseur restauré à la réouverture.
+- [x] Test : `sectionOf` pur, move borné par section, hit-test des onglets, curseur restauré à la réouverture.
+
+> **Livrée (H3+H4, même commit).** `src/settings.js` réécrit : sections pures `SETTINGS_SECTIONS`
+> (AUDIO : volume musique + moteur · VISUEL : tremblement + flashs · JEU : réinitialiser) + helper pur
+> `sectionOf(key)` ; zones de hit-test pures `settingsZones(w, h, sectionIdx)` — panneau, onglets
+> indexés, une ligne par réglage (`labelRect` cliquable = échantillon, −/+, piste pleine hauteur,
+> valeur), gros bouton RÉINITIALISER (JEU seulement) et RETOUR — source unique dessin↔tap.
+> Classe `SettingsMenu` : curseur PAR SECTION (`cursors[]`, restauré au retour sur un onglet),
+> `move(±1)` borné à la section (plus d'enveloppe, H4), onglets cycliques `setSection`/`nextSection`,
+> `rows()` de la section courante (l'action sans %), `update(input)` — ↑↓ lignes + ←→ valeurs
+> (répétition M2 conservée), Q/D onglets (front `wasPressed` seul, #618), Entrée contextuelle M9
+> (reset / sample / back), Échap → `'back'` ; `handleClick(x, y, w, h)` route le pointeur :
+> onglet → `{type:'section'}`, −/+ → `{type:'adjust'}`, tap piste → `{type:'set'}` (ratio → valeur),
+> label/valeur d'un volume → `{type:'sample'}`, RÉINITIALISER → `{type:'reset'}`, RETOUR →
+> `{type:'back'}` — les lignes action ne portent AUCUNE zone fantôme (un tap dans le vide d'une
+> ligne ne déclenche rien) et les zones sont recalculées par section. `src/main.js` :
+> `drawSettingsOverlay` redessiné sur ces zones (onglets cliquables + curseur ambré, lignes
+> −/piste/valeur, pieds de boutons contextuels) ; la branche clic `settingsOpen` n'avale plus le
+> clic — elle route vers `settingsMenu.handleClick` et applique en live (`applySettings` pour
+> adjust/set, `playItemSample` pour sample, `resetValues` pour reset, `setSection` pour un onglet,
+> pop de la pile pour back). `tests/improvements.mjs` : section H3/H4 (38 assertions — sections,
+> zones, curseur par section, bornes, cycles, hit-test par zone dedans/dehors, actions exactes) +
+> anciens tests portés (idée 2 : move borné + rows par section ; M2 : maintien ↓ borné à la
+> section ; M9 : rows par section + Entrée contextuelle par section). Suite complète verte ;
+> parcours navigateur manuel différé au test conjoint de fin de chantier (comme H6).
 
 ## H5 — Bouton menu permanent (☰) + menu global contextuel
 

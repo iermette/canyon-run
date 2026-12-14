@@ -18,7 +18,7 @@ import { CountdownRevs, EngineAudio, REV_IDLE, REV_CEIL, squealGain, beepHz, SQU
 import { Input, mapGamepad } from '../src/input.js';
 import { Pause, PauseMenu } from '../src/pause.js';
 import { TitleMusic } from '../src/titlemusic.js';
-import { SettingsStore, SettingsMenu, SETTINGS_ITEMS, SETTINGS_STEP, SETTINGS_DEFAULTS, SETTINGS_KEY, playItemSample } from '../src/settings.js';
+import { SettingsStore, SettingsMenu, SETTINGS_ITEMS, SETTINGS_STEP, SETTINGS_DEFAULTS, SETTINGS_KEY, playItemSample, settingsZones, SETTINGS_SECTIONS, sectionOf } from '../src/settings.js';
 import { minimapBox, fitProjection, nextCheckpointS, arrowFor, drawMinimap } from '../src/minimap.js';
 import { RecordsStore, vehicleKey, fmtDelta, starRow, circuitLabel } from '../src/records.js';
 import { Garage, chipVehicleShort } from '../src/garage.js';
@@ -411,12 +411,12 @@ console.log('\n-- vague 2 / idée 2 : réglages (volumes, shake, flash) --');
   s5.set('engineVolume', 50);
   ok(menu.cursor === 0 && menu.item.key === 'titleVolume', 'curseur démarre sur le premier item');
   menu.move(1); menu.move(1);
-  ok(menu.item.key === 'shakeScale', 'move vers le bas');
+  ok(menu.item.key === 'engineVolume' && menu.cursor === 1, 'move vers le bas → 2e item AUDIO (borné section, H4)');
   menu.move(-1); menu.move(-1); menu.move(-1);
-  ok(menu.item.key === 'reset', 'move vers le haut enveloppe vers le dernier item (reset)');
+  ok(menu.item.key === 'titleVolume' && menu.cursor === 0, 'move vers le haut borné en haut (plus d\'enveloppe, H4)');
   const rows = menu.rows();
-  ok(rows.length === SETTINGS_ITEMS.length && rows[0].label === 'Volume musique' && rows[0].value === '100%',
-    'rows() : labels + valeurs formatées en %');
+  ok(rows.length === 2 && rows[0].label === 'Volume musique' && rows[0].value === '100%',
+    'rows() : lignes de la section courante (AUDIO) — labels + valeurs formatées en %');
   const fake = (codes) => ({ wasPressed: (c) => codes.includes(c) });
   menu.cursor = 0;
   ok(menu.update(fake([])) === null, 'aucune touche → null');
@@ -1212,16 +1212,15 @@ console.log('\n-- M2 : auto-répétition « maintien » (garage, circuit, settin
   for (let i = 0; i < HOLD.length; i++) cm2.update(holdInp('ArrowRight', i === 0), HOLD[i]);
   ok(cm2.config.seed === v0 + 7 * 7919, 'circuitmenu : maintien → 1 s → 7 ajusts de seed (+7·7919)');
 
-  // Settings — curseur : tenir ↓ déplace le curseur de 7 pas (mod 5 items).
+  // Settings — curseur borné par section (H4) : tenir ↓ en AUDIO (2 items) → buté.
   const st = new SettingsMenu(new SettingsStore(null));
-  const stStart = st.cursor;
   for (let i = 0; i < HOLD.length; i++) st.update(holdInp('ArrowDown', i === 0), HOLD[i]);
-  ok(st.cursor === (stStart + 7) % SETTINGS_ITEMS.length, 'settings : maintien ↓ 1 s → 7 pas sur le curseur');
+  ok(st.cursor === 1, 'settings : maintien ↓ 1 s → borné à la section (AUDIO 2 items → 1)');
 
-  // Settings — move() robuste : un grand dy négatif ne produit pas de modulo négatif.
+  // Settings — move() robuste : un grand dy négatif ne descend jamais sous 0 (borné, H4).
   const st2 = new SettingsMenu(new SettingsStore(null));
   st2.move(-7);
-  ok(st2.cursor === 3, 'settings : move(-7) depuis 0 → 3 (modulo 5 items, jamais négatif)');
+  ok(st2.cursor === 0, 'settings : move(-7) depuis 0 → 0 (borné par section, jamais négatif)');
 
   // Settings — valeur : tenir ← règle titleVolume (défaut 100) de 7 pas de 10 → 30.
   const st3 = new SettingsMenu(new SettingsStore(null));
@@ -1244,11 +1243,13 @@ console.log('\n-- M9 : menu options — reset aux défauts, échantillon, Entré
   ok(resetItem.key === 'reset' && resetItem.action === 'reset', 'M9 : dernier item = reset (action)');
   ok(new SettingsStore(null).key === SETTINGS_KEY, 'M9 : le store persiste sous SETTINGS_KEY');
 
-  // rows() masque la valeur du reset (pas de %), les réglages gardent leur %.
-  const mRows = new SettingsMenu(new SettingsStore(null)).rows();
-  ok(mRows.length === 5, 'M9 : rows() a une ligne par item');
-  ok(mRows[4].value === '', "M9 : rows() — le reset n'affiche pas de valeur %");
-  ok(mRows[0].value === '100%', 'M9 : rows() — un réglage garde sa valeur %');
+  // rows() par section (H4) : les réglages gardent leur %, l'action reset pas de %.
+  const mMenu = new SettingsMenu(new SettingsStore(null));
+  const mRowsA = mMenu.rows();
+  ok(mRowsA.length === 2 && mRowsA[0].value === '100%', 'M9 : rows() AUDIO → 2 lignes avec %');
+  mMenu.setSection(2);
+  const mRowsJ = mMenu.rows();
+  ok(mRowsJ.length === 1 && mRowsJ[0].value === '', "M9 : rows() JEU — le reset n'affiche pas de valeur %");
 
   // resetValues() : réécrit les défauts EN MÉMOIRE ET EN PERSISTANCE.
   const st = fakeStorage();
@@ -1268,15 +1269,18 @@ console.log('\n-- M9 : menu options — reset aux défauts, échantillon, Entré
   // Toast de reset.
   ok(settingsResetToastText() === 'réglages réinitialisés', 'M9 : texte du toast de reset');
 
-  // Entrée contextuelle : reset / sample / back selon l'item sous le curseur.
+  // Entrée contextuelle : reset / sample / back selon l'item sous le curseur
+  // (navigation par section, H4).
   const menu = new SettingsMenu(new SettingsStore(null));
-  menu.cursor = 4; // « Réinitialiser »
+  menu.setSection(2); // JEU → « Réinitialiser »
   ok(menu.update(fake(['Enter'])) === 'reset', 'M9 : Entrée sur « Réinitialiser » → reset');
+  menu.setSection(0);
   menu.cursor = 0; // titleVolume
   ok(menu.update(fake(['Enter'])) === 'sample', 'M9 : Entrée sur un volume musique → sample');
   menu.cursor = 1; // engineVolume
   ok(menu.update(fake(['Enter'])) === 'sample', 'M9 : Entrée sur un volume moteur → sample');
-  menu.cursor = 2; // shakeScale : réglage sans échantillon dédié
+  menu.setSection(1);
+  menu.cursor = 0; // shakeScale : réglage sans échantillon dédié
   ok(menu.update(fake(['Enter'])) === 'back', 'M9 : Entrée sur un item sans action → back');
   ok(menu.update(fake(['Escape'])) === 'back', 'M9 : Échap → back (inchangé)');
 
@@ -1380,6 +1384,116 @@ console.log('\n-- M9 : menu options — reset aux défauts, échantillon, Entré
   ok(g.update(esc, 5) === null, 'H6 garage : mp course en cours → Échap sans effet (le garage reste affiché)');
   g.raceInProgress = false;
   ok(g.update(esc, 6) === 'back', 'H6 garage : mp sans course → Échap → back (retour roue)');
+}
+
+// ---------------------------------------------------------------------------
+// H3/H4 (PLAN_HUB) — options 100 % graphiques : sections AUDIO/VISUEL/JEU,
+// zones pures partagées rendu/hit-test (settingsZones), clics (onglets, −/+, 
+// piste, échantillon, reset, retour) et curseur par section.
+// ---------------------------------------------------------------------------
+{
+  // -- Structure des sections (H4) --
+  ok(SETTINGS_SECTIONS.length === 3
+    && SETTINGS_SECTIONS.map((s) => s.id).join(',') === 'audio,visuel,jeu'
+    && SETTINGS_SECTIONS.map((s) => s.label).join(',') === 'AUDIO,VISUEL,JEU',
+  'H4 sections : 3 onglets audio/visuel/jeu dans lordre');
+  const allItems = SETTINGS_SECTIONS.flatMap((s) => s.items);
+  ok(allItems.length === SETTINGS_ITEMS.length
+    && new Set(allItems).size === allItems.length
+    && SETTINGS_ITEMS.every((it) => allItems.includes(it.key)),
+  'H4 sections : les 5 items sont répartis une fois, sans doublon ni oubli');
+  ok(sectionOf('titleVolume') && sectionOf('titleVolume').id === 'audio'
+    && sectionOf('shakeScale').id === 'visuel' && sectionOf('reset').id === 'jeu',
+  'H4 sectionOf : chaque clé est findable dans sa section');
+  ok(sectionOf('inconnu') === null, 'H4 sectionOf : clé inconnue → null');
+
+  // -- Géométrie des zones (pure, partagée rendu/hit-test) --
+  const W = 1280, H = 720;
+  const zA = settingsZones(W, H, 0);
+  ok(zA.panel.w === Math.min(W * 0.92, 560), 'H3 zones : panneau large min(92% w, 560)');
+  ok(zA.tabs.length === 3 && zA.tabs.every((t, i) => t.section === i), 'H3 zones : 3 onglets indexés');
+  ok(zA.rows.length === 2 && zA.rows.map((r) => r.key).join(',') === 'titleVolume,engineVolume',
+    'H3 zones : AUDIO → 2 lignes volume');
+  ok(zA.reset === null && !zA.hasReset && zA.back, 'H3 zones : AUDIO → pas de reset, retour présent');
+  const zJ = settingsZones(W, H, 2);
+  ok(zJ.rows.length === 1 && zJ.rows[0].key === 'reset' && zJ.hasReset && zJ.reset,
+    'H3 zones : JEU → ligne reset + gros bouton reset');
+  // Ordre dune ligne : label au-dessus, puis − piste + valeur de gauche à droite.
+  const r0 = zA.rows[0];
+  ok(r0.labelRect.y + r0.labelRect.h === r0.minus.y, 'H3 zones : label au-dessus de la ligne de contrôle');
+  ok(r0.minus.x < r0.track.x && r0.track.x + r0.track.w < r0.plus.x && r0.plus.x + r0.plus.w <= r0.value.x,
+    'H3 zones : ordre − piste + valeur de gauche à droite');
+  ok(r0.minus.y + r0.minus.h <= zJ.back.y && zJ.back.y + zJ.back.h <= zJ.panel.y + zJ.panel.h,
+    'H3 zones : lignes puis retour, tout dans le panneau');
+
+  // -- Curseur par section + bornage (H4) --
+  const store = new SettingsStore(null);
+  const menu = new SettingsMenu(store);
+  ok(menu.section === 0 && menu.cursor === 0 && menu.sectionId === 'audio', 'H4 menu : neuf → AUDIO, curseur 0');
+  menu.move(1); ok(menu.cursor === 1, 'H4 menu : ↓ → curseur 1');
+  menu.move(1); ok(menu.cursor === 1, 'H4 menu : ↓ borné en bas (pasDenveloppe, H4)');
+  menu.move(-1); menu.move(-1); ok(menu.cursor === 0, 'H4 menu : ↑↑ borné en haut');
+  menu.cursor = 1; // simulate user having moved
+  menu.setSection(1); ok(menu.section === 1 && menu.cursor === 0, 'H4 menu : VISUEL → curseur propre à 0');
+  menu.setSection(0); ok(menu.cursor === 1, 'H4 menu : retour AUDIO → curseur 1 restauré (par section)');
+  menu.setSection(2); menu.nextSection(1); ok(menu.section === 0, 'H4 menu : onglets cycliques JEU→AUDIO');
+  menu.nextSection(-1); ok(menu.section === 2, 'H4 menu : onglets cycliques AUDIO→JEU');
+  menu.reset(); ok(menu.section === 0 && menu.cursor === 0, 'H4 menu : reset() → AUDIO curseur 0');
+
+  // -- Lignes formatées --
+  menu.setSection(0);
+  ok(menu.rows()[0].label === 'Volume musique' && menu.rows()[0].value === '100%',
+    'H3 rows : AUDIO → label + valeur 100% par défaut');
+  menu.setSection(2);
+  ok(menu.rows()[0].value === '', 'H3 rows : JEU → action sans valeur %');
+
+  // -- Clics : hit-test exact (H3) --
+  menu.setSection(0);
+  const cx = (r) => r.x + r.w / 2, cy = (r) => r.y + r.h / 2;
+  // Onglets
+  const tabAct = menu.handleClick(cx(zA.tabs[2]), cy(zA.tabs[2]), W, H);
+  ok(tabAct.type === 'section' && tabAct.index === 2, 'H3 clic : onglet JEU → {type:section, index:2}');
+  // − / + sur la ligne volume
+  const minusAct = menu.handleClick(cx(r0.minus), cy(r0.minus), W, H);
+  ok(minusAct.type === 'adjust' && minusAct.key === 'titleVolume' && minusAct.dir === -1,
+    'H3 clic : [−] → adjust titleVolume −1');
+  store.adjust(minusAct.key, minusAct.dir);
+  ok(store.get('titleVolume') === 100 - SETTINGS_STEP, 'H3 clic : apply adjust → 90');
+  const plusAct = menu.handleClick(cx(r0.plus), cy(r0.plus), W, H);
+  ok(plusAct.dir === 1, 'H3 clic : [+] → adjust +1');
+  // Piste : ratio → valeur directe
+  const midTrack = menu.handleClick(r0.track.x + r0.track.w * 0.3, cy(r0.track), W, H);
+  ok(midTrack.type === 'set' && midTrack.key === 'titleVolume' && midTrack.value === 30,
+    'H3 clic : piste à 30% → set 30');
+  store.set(midTrack.key, midTrack.value);
+  ok(store.get('titleVolume') === 30, 'H3 clic : apply set → 30');
+  // Échantillon : label ou valeur dune ligne volume
+  const labAct = menu.handleClick(cx(r0.labelRect), cy(r0.labelRect), W, H);
+  ok(labAct.type === 'sample' && labAct.key === 'titleVolume', 'H3 clic : label volume → sample titleVolume');
+  const r1 = zA.rows[1];
+  const vAct = menu.handleClick(cx(r1.value), cy(r1.value), W, H);
+  ok(vAct.type === 'sample' && vAct.key === 'engineVolume', 'H3 clic : valeur moteur → sample engineVolume');
+  // Pas déchantillon sur une ligne non-volume (VISUEL)
+  menu.setSection(1);
+  const zV = settingsZones(W, H, 1);
+  ok(menu.handleClick(cx(zV.rows[0].value), cy(zV.rows[0].value), W, H) === null,
+    'H3 clic : valeur shake (non-volume) → null');
+  // JEU : gros bouton reset, pas de zone fantôme sur la ligne action
+  menu.setSection(2);
+  const zJ2 = settingsZones(W, H, 2);
+  const resetAct = menu.handleClick(cx(zJ2.reset), cy(zJ2.reset), W, H);
+  ok(resetAct.type === 'reset', 'H3 clic : bouton RÉINITIALISER → reset');
+  store.set('titleVolume', 30); store.resetValues();
+  ok(store.get('titleVolume') === 100, 'H3 clic : resetValues → défauts 100');
+  ok(menu.handleClick(cx(zJ2.rows[0].labelRect), cy(zJ2.rows[0].labelRect), W, H) === null,
+    'H3 clic : ligne action (JEU) → pas de zone fantôme');
+  // Retour + hors panneau
+  ok(menu.handleClick(cx(zJ.back), cy(zJ.back), W, H).type === 'back', 'H3 clic : RETOUR → back');
+  ok(menu.handleClick(5, 5, W, H) === null, 'H3 clic : hors panneau → null');
+  // Les zones suivent la section courante du menu
+  menu.setSection(2);
+  ok(menu.handleClick(cx(zA.rows[0].minus), cy(zA.rows[0].minus), W, H) === null,
+    'H3 clic : en JEU, ancienne zone AUDIO → null (zones recalculées par section)');
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);

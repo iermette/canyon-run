@@ -24,9 +24,9 @@ import { eventForSeed } from './events.js';                         // idée 4 :
 import { draftTarget, DRAFT_DRAG_MULT } from './draft.js';            // idée 3 : slipstream (MP)
 import { GhostRecorder, ghostPoseAt, GhostStore } from './ghost.js';  // idée 5 : fantôme du record perso
 import { SpeedFX } from './speedfx.js';                               // idée 8 : particules de vitesse
-import { fadeAlpha } from './utils.js';                                // idée 10 : fondu de transition
+import { fadeAlpha, roundRectPath } from './utils.js';                                // idée 10 : fondu de transition
 import { Pause, PauseMenu } from './pause.js';                                     // idée 1 : pause (Échap/P) — machine à états testable
-import { SettingsStore, SettingsMenu, playItemSample } from './settings.js';           // idée 2 : réglages — volumes, shake, flash (persistance localStorage)
+import { SettingsStore, SettingsMenu, playItemSample, settingsZones, SETTINGS_SECTIONS, SETTINGS_ITEMS } from './settings.js';           // idée 2 : réglages — volumes, shake, flash (persistance localStorage)
 import { FavoritesStore } from './favorites.js';                       // M4 : favoris du garage (étoiles, persistés localStorage)
 import { NavStack, backTarget } from './navstack.js';                            // H6 : pile d'overlays — retour unifié (Échap/B pop avant tout contrat module)
 import { EngineAudio, CountdownRevs } from './engineaudio.js';           // bruit moteur calé sur le régime + réving sur place
@@ -371,12 +371,32 @@ const HITSTOP_CRASH_MS = 110;               // idée 10 : accrochage → gel cou
 const HITSTOP_SPLASH_MS = 80;               // idée 10 : plouf → gel plus court
 tryConnect();
 
+// H3 : route une action du menu options (zones pures de settings.js) vers ses effets —
+// adjust/set appliquent en live (applySettings), reset repasse par le toast M9, back pop
+// la pile (H6), sample joue l'échantillon du volume cliqué, section change d'onglet.
+function dispatchSettingsAction(act) {
+  if (!act) return;
+  if (act.type === 'section') { settingsMenu.setSection(act.index); return; }
+  if (act.type === 'adjust') { settings.adjust(act.key, act.dir); applySettings(); return; }
+  if (act.type === 'set') { settings.set(act.key, act.value); applySettings(); return; }
+  if (act.type === 'reset') { settings.resetValues(); applySettings(); toasts.push(settingsResetToastText()); return; }
+  if (act.type === 'sample') {
+    const it = SETTINGS_ITEMS.find((x) => x.key === act.key);
+    playItemSample(it, { engine: engineAudio, music: titleMusic });
+    return;
+  }
+  if (act.type === 'back') closeSettings();
+}
+
 // Mouse / touch picking: the canvas is fullscreen, so client coords are already
 // the screen-space coords every menu draws its hit rects in. On phones this same
 // listener doubles as the tap surface — there is no keyboard there.
 canvas.addEventListener('click', (e) => {
   tryLandscapeFullscreen();
-  if (settingsOpen) return; // idée 2 : le modal réglages intercepte — aucun clic ne passe dessous
+  if (settingsOpen) { // H3 : le modal route les clics vers ses zones — plus de clic avalé (tap = un pas)
+    dispatchSettingsAction(settingsMenu.handleClick(e.clientX, e.clientY, canvas.width / dpr, canvas.height / dpr));
+    return;
+  }
   if (touch.consumeDrag()) return; // a list drag-scroll just ended — not a tap
   if (phase === 'intro') { introGesture(); return; }
   if (phase === 'scoring') {
@@ -1067,67 +1087,118 @@ function drawPauseMenu(ctx, w, h, menu, now) {
   ctx.restore();
 }
 
-// Idée 2 : overlay du menu réglages — même style que la pause (voile sombre, Courier
-// New, ambré). Navigation : ↑ ↓ lignes, ← → valeurs, Échap (ou ENTRÉE sur RETOUR)
-// pour fermer. Les valeurs sont appliquées à la sortie (applySettings).
+// H3/H4 : options 100 % graphiques — rendu du modal sectionné (AUDIO / VISUEL / JEU)
+// aux MÊMES zones pures que le hit-test (settingsZones de src/settings.js) : onglets
+// cliquables, lignes label/valeur avec [−] [piste] [+], boutons RÉINITIALISER (JEU)
+// et RETOUR. La souris et le tactile pilotent tout par coordonnées ; le clavier et
+// la manette restent un bonus (SettingsMenu.update, inchangé).
 function drawSettingsOverlay(ctx, w, h, menu, now) {
+  const z = settingsZones(w, h, menu.section);
   ctx.save();
-  ctx.fillStyle = 'rgba(6,8,12,0.86)';
+  // Voile sombre — même motif que la pause (identité 8-bit canyon).
+  ctx.fillStyle = 'rgba(6,8,12,0.78)';
   ctx.fillRect(0, 0, w, h);
+  // Titre au-dessus du panneau.
+  const fs = Math.max(13, Math.min(w * 0.028, h * 0.034)); // même fs que settingsZones
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  // Titre « OPTIONS » — accent ambré du jeu, contour noir pour la lisibilité.
-  const ts = Math.min(w * 0.11, h * 0.13, 56);
-  ctx.font = `bold ${ts}px "Courier New", monospace`;
-  ctx.lineWidth = Math.max(2, ts * 0.05);
-  ctx.lineJoin = 'round';
-  ctx.strokeStyle = 'rgba(0,0,0,0.7)';
-  ctx.strokeText('OPTIONS', w / 2, h * 0.16);
+  ctx.font = `bold ${Math.round(fs * 1.4)}px "Courier New", monospace`;
   ctx.fillStyle = '#f5a623';
-  ctx.fillText('OPTIONS', w / 2, h * 0.16);
-  // Lignes : label à gauche du centre, valeur à droite ; la ligne sélectionnée
-  // pulse en ambré avec des flèches ← → aux extrémités.
+  ctx.fillText('OPTIONS', w / 2, z.panel.y - fs * 1.15);
+  // Panneau.
+  roundRectPath(ctx, z.panel.x, z.panel.y, z.panel.w, z.panel.h, 14);
+  ctx.fillStyle = 'rgba(10,12,16,0.96)';
+  ctx.fill();
+  ctx.strokeStyle = '#f5a623';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  // Onglets (H4) — section active en ambré plein, autres en gris contouré.
+  for (const tab of z.tabs) {
+    const active = tab.section === menu.section;
+    roundRectPath(ctx, tab.x, tab.y, tab.w, tab.h, 8);
+    ctx.fillStyle = active ? '#f5a623' : 'rgba(255,255,255,0.05)';
+    ctx.fill();
+    if (!active) { ctx.strokeStyle = '#8fa3bf'; ctx.lineWidth = 1; ctx.stroke(); }
+    ctx.font = `bold ${Math.round(fs)}px "Courier New", monospace`;
+    ctx.fillStyle = active ? '#10131a' : '#8fa3bf';
+    ctx.fillText(SETTINGS_SECTIONS[tab.section].label, tab.x + tab.w / 2, tab.y + tab.h / 2 + 1);
+  }
+  // Lignes de la section courante.
   const rows = menu.rows();
-  const lineH = Math.max(30, h * 0.075);
-  const fs = Math.max(13, Math.min(w * 0.028, h * 0.034));
-  const colGap = Math.min(w * 0.08, 40); // écart entre les deux colonnes
-  let y = h * 0.34;
-  rows.forEach((row, i) => {
-    const sel = i === menu.cursor;
-    ctx.font = `bold ${fs}px "Courier New", monospace`;
-    ctx.globalAlpha = sel ? 0.62 + 0.38 * Math.sin(now / 300) : 1;
-    // label — right-aligned juste à gauche du centre
-    ctx.textAlign = 'right';
-    ctx.fillStyle = sel ? '#ffd23e' : '#cfd6e6';
-    ctx.fillText(row.label, w / 2 - colGap / 2, y);
-    // valeur — left-aligned juste à droite du centre
+  for (let i = 0; i < z.rows.length; i++) {
+    const r = z.rows[i];
+    const row = rows[i] || { label: r.key, value: '' };
+    const focused = i === menu.cursor;
+    const labelH = r.minus.y - r.y;
+    const it = SETTINGS_ITEMS.find((x) => x.key === r.key);
+    const isAction = !!(it && it.action);
+    // Ligne label (haut) : texte à gauche.
     ctx.textAlign = 'left';
-    ctx.fillStyle = sel ? '#ffd23e' : '#8fa3bf';
-    ctx.fillText(row.value, w / 2 + colGap / 2, y);
-    if (sel) {
-      // flèches de réglage aux deux extrémités de la ligne (font inchangée depuis le fillText)
-      ctx.fillStyle = '#f5a623';
-      ctx.textAlign = 'right';
-      ctx.fillText('◂', w / 2 - colGap / 2 - ctx.measureText(row.label).width - 12, y);
-      ctx.textAlign = 'left';
-      ctx.fillText('▸', w / 2 + colGap / 2 + ctx.measureText(row.value).width + 12, y);
+    ctx.textBaseline = 'middle';
+    ctx.font = `bold ${Math.round(fs)}px "Courier New", monospace`;
+    ctx.fillStyle = focused ? '#ffd23e' : '#cfd6e6';
+    ctx.fillText(row.label, r.minus.x, r.y + labelH / 2);
+    if (isAction) continue; // ligne action (reset) : pas de sliders — le bouton du pied suffit
+    // Boutons [−] et [+] carrés.
+    drawSettingButton(ctx, r.minus, '-', focused);
+    drawSettingButton(ctx, r.plus, '+', focused);
+    // Piste : trait de fond + remplissage proportionnel à la valeur + poignée.
+    const pct = Math.max(0, Math.min(100, menu.store ? menu.store.get(r.key) : 0));
+    const track = r.track;
+    const cy = track.y + track.h / 2;
+    const fillW = track.w * (pct / 100);
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(track.x, cy);
+    ctx.lineTo(track.x + track.w, cy);
+    ctx.stroke();
+    if (fillW > 0) {
+      ctx.strokeStyle = focused ? '#ffd23e' : '#f5a623';
+      ctx.beginPath();
+      ctx.moveTo(track.x, cy);
+      ctx.lineTo(track.x + fillW, cy);
+      ctx.stroke();
     }
-    ctx.globalAlpha = 1;
-    y += lineH;
-  });
-  // Pied : navigation + retour (pulse ambré, même motif que la reprise en pause).
-  y += lineH * 0.5;
+    ctx.fillStyle = focused ? '#ffd23e' : '#f5a623';
+    ctx.beginPath();
+    ctx.arc(track.x + fillW, cy, Math.max(6, track.h * 0.2), 0, Math.PI * 2);
+    ctx.fill();
+    // Valeur (rectangle à droite, après le +) — c'est aussi la zone tap « échantillon ».
+    ctx.textAlign = 'center';
+    ctx.font = `bold ${Math.round(fs * 0.95)}px "Courier New", monospace`;
+    ctx.fillStyle = focused ? '#ffd23e' : '#cfd6e6';
+    ctx.fillText(row.value, r.value.x + r.value.w / 2, r.value.y + r.value.h / 2 + 1);
+  }
+  // Boutons du pied : RÉINITIALISER (JEU seulement) puis RETOUR.
+  if (z.reset) drawSettingButton(ctx, z.reset, 'RÉINITIALISER', false, true);
+  drawSettingButton(ctx, z.back, 'RETOUR', false, true);
+  // Pied : rappel clavier (souris/tactile n'en ont pas besoin ; H7 suivra avec les glyphes).
   ctx.textAlign = 'center';
-  ctx.font = `bold ${Math.round(fs * 0.85)}px "Courier New", monospace`;
+  ctx.textBaseline = 'middle';
+  ctx.font = `${Math.round(fs * 0.82)}px "Courier New", monospace`;
   ctx.fillStyle = '#8fa3bf';
-  ctx.fillText('↑ ↓ lignes · ← → valeurs', w / 2, y);
-  y += lineH * 1.2;
-  ctx.globalAlpha = 0.62 + 0.38 * Math.sin(now / 300);
-  ctx.fillStyle = '#ffd23e';
-  ctx.fillText('RETOUR  —  Échap', w / 2, y);
-  ctx.globalAlpha = 1;
+  ctx.fillText('↑↓ ligne · ←→ valeur · Q/D onglet · Échap retour', w / 2, z.panel.y + z.panel.h + fs * 1.3);
   ctx.restore();
 }
+
+// H3 : bouton arrondi des contrôles options — carré pour [−]/[+], large pour les
+// boutons du pied (RÉINITIALISER / RETOUR). focused = ligne sous le curseur clavier.
+function drawSettingButton(ctx, rect, label, focused, wide) {
+  roundRectPath(ctx, rect.x, rect.y, rect.w, rect.h, wide ? 10 : 8);
+  ctx.fillStyle = focused ? 'rgba(245,166,35,0.16)' : 'rgba(255,255,255,0.06)';
+  ctx.fill();
+  ctx.strokeStyle = focused ? '#ffd23e' : '#8fa3bf';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `bold ${Math.round(wide ? rect.h * 0.4 : rect.h * 0.58)}px "Courier New", monospace`;
+  ctx.fillStyle = focused ? '#ffd23e' : '#e6ebf5';
+  ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2 + 1);
+}
+
+
 
 // ---- intro screen -----------------------------------------------------------------
 
