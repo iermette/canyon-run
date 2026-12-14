@@ -21,6 +21,7 @@ import { TitleMusic } from '../src/titlemusic.js';
 import { SettingsStore, SettingsMenu, SETTINGS_ITEMS, SETTINGS_STEP, SETTINGS_DEFAULTS, SETTINGS_KEY, playItemSample, settingsZones, SETTINGS_SECTIONS, sectionOf } from '../src/settings.js';
 import { minimapBox, fitProjection, nextCheckpointS, arrowFor, drawMinimap } from '../src/minimap.js';
 import { RecordsStore, vehicleKey, circuitKey, fmtDelta, starRow, circuitLabel, recordsRows, circuitKeyLabel } from '../src/records.js';
+import { HELP_GROUPS, helpFlatRows, helpLayout, helpMaxScroll } from '../src/help.js';                       // H10 : AIDE pure (contrôles groupés + layout)
 import { Garage, chipVehicleShort } from '../src/garage.js';
 import { CircuitMenu } from '../src/circuitmenu.js';
 import { shouldRepeat, RepeatTracker, holdSteps } from '../src/repeat.js';
@@ -1569,6 +1570,66 @@ console.log('\n-- M9 : menu options — reset aux défauts, échantillon, Entré
   ok(srow && srow.time === 47.25 && srow.date === '—', 'H9 corrompu : chaîne parsée + date manquante → « — »');
   const nrow = brows2.find((r) => r.time === 41);
   ok(nrow && nrow.name === 'Pilot', 'H9 corrompu : nom manquant → « Pilot »');
+}
+
+// ---------------------------------------------------------------------------
+// H10 (PLAN_HUB) — écran AIDE / CONTRÔLES : src/help.js pur (données + layout).
+// Critère : chaque contrôle du jeu y figure (4 colonnes non vides), groupes
+// CONDUITE/COURSE/MENU, layout 4 colonnes en large / repli en étroit, scroll borné.
+{
+  const titles = HELP_GROUPS.map((g) => g.title);
+  ok(titles.join(',') === 'CONDUITE,COURSE,MENU', 'H10 groupes : CONDUITE, COURSE, MENU (dans lordre)');
+
+  // Chaque contrôle : 4 colonnes non vides ('—' compte non vide — pas.device absent).
+  const all = HELP_GROUPS.flatMap((g) => g.lines);
+  ok(all.every((l) => ['action', 'kb', 'touch', 'pad'].every((k) => typeof l[k] === 'string' && l[k].length > 0)), 'H10 colonnes : 4 colonnes non vides sur chaque ligne');
+
+  const byAction = (a) => all.find((l) => l.action === a);
+  ok(byAction('Accélérer')?.kb === 'W / ↑' && byAction('Accélérer')?.touch === 'GAS' && byAction('Accélérer')?.pad === 'RT', 'H10 conduite : accélérer W/↑ · GAS · RT');
+  ok(byAction('Freiner / reculer')?.kb === 'S / ↓', 'H10 conduite : freiner S/↓');
+  ok(byAction('Tourner')?.touch === '◀ ▶' && byAction('Tourner')?.pad === 'stick G', 'H10 conduite : tourner ◀▶ · stick G');
+  ok(byAction('Turbo (rival devant)')?.kb === 'Espace' && byAction('Turbo (rival devant)')?.pad === 'RB', 'H10 conduite : turbo Espace · RB');
+  ok(byAction('NOS (2 charges)')?.kb === 'F' && byAction('NOS (2 charges)')?.touch === 'NOS', 'H10 conduite : NOS F · NOS');
+  ok(byAction('Appel de phares')?.kb === 'C' && byAction('Appel de phares')?.pad === 'Y', 'H10 conduite : appel de phares C · Y');
+  ok(byAction('Clignotant gauche')?.kb === 'X' && byAction('Clignotant droit')?.kb === 'V', 'H10 conduite : clignotants X / V');
+  ok(byAction('Respawn manuel (+3 s)')?.kb === 'R', 'H10 course : respawn manuel R');
+  ok(byAction('Retour garage')?.touch === 'GARAGE', 'H10 course : retour garage pilule GARAGE');
+  ok(byAction('Rejouer (revanche)')?.kb === 'R' && byAction('Rejouer (revanche)')?.touch === "'Revanche'", 'H10 course : rejouer R · Revanche');
+  ok(byAction('Lobby suivant')?.pad === 'A', 'H10 course : lobby suivant · A');
+  ok(byAction('Piste aléatoire (solo)')?.kb === 'N' && byAction('Piste classique (solo)')?.kb === 'T', 'H10 course : pistes solo N / T');
+  ok(byAction('Options')?.kb === 'O' && byAction('Records')?.kb === 'L' && byAction('Aide')?.kb === 'H', 'H10 menus : options O · records L · aide H');
+  ok(byAction('Pause / reprendre')?.kb === 'Échap / P', 'H10 menus : pause Échap / P');
+  ok(byAction('Retour (overlays)')?.kb === 'Échap' && byAction('Retour (overlays)')?.touch === 'RETOUR' && byAction('Retour (overlays)')?.pad === 'B', 'H10 menus : retour Échap · RETOUR · B');
+  ok(byAction('Naviguer')?.touch === 'tape · glisse', 'H10 menus : naviguer tape · glisse');
+  ok(byAction('Filtrer (saisie)')?.kb === 'lettres / chiffres', 'H10 menus : filtrer lettres/chiffres');
+  ok(byAction('Région')?.kb === '[ / ]' && byAction('Région')?.touch === 'carte', 'H10 menus : région [ ] · carte');
+  ok(byAction('Voiture au sort')?.kb === 'R' && byAction('Voiture au sort')?.touch === 'roulette', 'H10 menus : voiture au sort R · roulette');
+  ok(byAction('Valider / lancer')?.kb === 'Entrée' && byAction('Valider / lancer')?.pad === 'A', 'H10 menus : valider Entrée · A');
+  ok(byAction('Titre : commencer')?.touch === 'tape', 'H10 menus : titre tape pour commencer');
+
+  // Aplati pur : en-têtes entrelacés, lignes intactes.
+  const flat = helpFlatRows();
+  const total = HELP_GROUPS.reduce((n, g) => n + g.lines.length + 1, 0);
+  ok(flat.length === total && total === all.length + HELP_GROUPS.length, 'H10 aplati : lignes = Σ(lignes) + en-têtes');
+  ok(flat[0].title === 'CONDUITE' && !!flat[1].action, 'H10 aplati : première ligne = en-tête, puis contrôles');
+  ok(flat[9].title === 'COURSE' && flat[16].title === 'MENU', 'H10 aplati : en-têtes après chaque bloc (8+1, 6+1)');
+
+  // Scroll borné : total 28 lignes, vue 10 → 18 ; vue ≥ total → 0.
+  ok(helpMaxScroll(HELP_GROUPS, { view: 10 }) === total - 10, 'H10 scroll : vue 10 → total - 10');
+  ok(helpMaxScroll(HELP_GROUPS, { view: 99 }) === 0, 'H10 scroll : vue ≥ total → 0');
+
+  // Layout large (desktop) : 4 colonnes positives, RETOUR dans le panneau, liste sans chevauchement.
+  const zw = helpLayout(1200, 800);
+  ok(zw.narrow === false && zw.cols && zw.cols.action.w > 0 && zw.cols.kb.w > 0 && zw.cols.touch.w > 0 && zw.cols.pad.w > 0, 'H10 layout large : 4 colonnes non vides');
+  ok(zw.cols.action.x >= zw.panel.x && zw.cols.pad.x + zw.cols.pad.w <= zw.panel.x + zw.panel.w, 'H10 layout large : colonnes dans le panneau');
+  ok(zw.back.y >= zw.rowsBottom && zw.back.x >= zw.panel.x && zw.back.y + zw.back.h <= zw.panel.y + zw.panel.h, 'H10 layout large : RETOUR sous les lignes, dans le panneau');
+  ok(zw.view >= 1 && zw.rowH > 0, 'H10 layout large : lignes visibles ≥ 1');
+
+  // Layout étroit (phone) : colonnes repliées, tout reste dans le panneau.
+  const zn = helpLayout(390, 780);
+  ok(zn.narrow === true && zn.cols === null, 'H10 layout étroit : colonnes repliées (cols null)');
+  ok(zn.back.x >= zn.panel.x && zn.back.x + zn.back.w <= zn.panel.x + zn.panel.w && zn.back.y + zn.back.h <= zn.panel.y + zn.panel.h, 'H10 layout étroit : RETOUR dans le panneau');
+  ok(zn.list.h > 0 && zn.view >= 1, 'H10 layout étroit : liste de hauteur positive');
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);

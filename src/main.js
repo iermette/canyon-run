@@ -33,6 +33,7 @@ import { EngineAudio, CountdownRevs } from './engineaudio.js';           // brui
 import { soundFor } from './engineSounds.js';                           // mapping véhicule → enregistrement d'échappement
 import { drawMinimap } from './minimap.js';                              // idée 3 : minimap + flèche de retour (coin haut droit)
 import { ToastQueue, recordToastText, garageRandomToastText, garageFavToastText, circuitRandomToastText, mpLeftToastText, settingsResetToastText } from './toasts.js'; // M10 : toasts screen-space (feedback transitoire des actions de menu)
+import { HELP_GROUPS, helpFlatRows, helpLayout, helpMaxScroll } from './help.js'; // H10 : écran AIDE/CONTRÔLES — données pures + géométrie (module pur testable)
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -271,6 +272,11 @@ const input = new Input();
 // changed selection re-syncs the room exactly like the keyboard path does.
 const touch = new TouchControls(canvas, input);
 touch.onListDrag = (dy) => {
+  if (helpOpen) { // H10 : glisser dans la liste d'aide fait défiler (dy > 0 = doigt vers le haut → lignes suivantes)
+    const z = helpLayout(canvas.width / dpr, canvas.height / dpr);
+    helpScroll = Math.max(0, Math.min(helpScrollMax(), helpScroll + Math.round(dy / z.rowH)));
+    return;
+  }
   if (!garage.dragScroll(dy)) return;
   if (mode === 'mp' && net.connected) { garage.localReady = false; net.send({ t: 'vehicle', vehicleId: garage.selected.id }); }
 };
@@ -379,6 +385,25 @@ function closeRecords() {
   recordsList = [];
   nav.pop();
 }
+// H10 : écran AIDE / CONTRÔLES — lecture seule (données pures HELP_GROUPS de src/help.js).
+// Empilé comme settings/records : la pile H6 décide du retour. Entrée provisoire (KeyH
+// depuis garage/circuit, même fenêtre) jusqu'au hub (H1). Défilement borné par helpMaxScroll.
+let helpOpen = false;
+let helpScroll = 0; // ligne d'ancrage du défilement (recadrée à l'affichage, bornée via helpScrollMax)
+function helpScrollMax() {
+  return helpMaxScroll(HELP_GROUPS, { view: helpLayout(canvas.width / dpr, canvas.height / dpr).view });
+}
+function openHelp() {
+  helpOpen = true;
+  helpScroll = 0;
+  nav.push('help', { from: phase });
+}
+function closeHelp() {
+  if (!nav.isTop('help')) return; // la pile décide : seul un écran AIDE AU SOMMET se referme
+  helpOpen = false;
+  helpScroll = 0;
+  nav.pop();
+}
 let draftActive = false;                   // idée 3 : aspiration active cette frame
 const nearMissSeen = new Map();             // idée 2 : index d'obstacle -> dernier bonus (ms)
 const popups = [];                          // idée 2 : textes "+150 FRÔLÉ" flottants (espace monde)
@@ -420,6 +445,11 @@ canvas.addEventListener('click', (e) => {
   if (recordsOpen) { // H9 : lecture seule — seul le bouton RETOUR répond ; une ligne clicée = rien
     const b = recordsLayout(canvas.width / dpr, canvas.height / dpr).back;
     if (e.clientX >= b.x && e.clientX <= b.x + b.w && e.clientY >= b.y && e.clientY <= b.y + b.h) closeRecords();
+    return;
+  }
+  if (helpOpen) { // H10 : lecture seule — seul RETOUR répond ; la liste défile au glisser (onListDrag)
+    const b = helpLayout(canvas.width / dpr, canvas.height / dpr).back;
+    if (e.clientX >= b.x && e.clientX <= b.x + b.w && e.clientY >= b.y && e.clientY <= b.y + b.h) closeHelp();
     return;
   }
   if (touch.consumeDrag()) return; // a list drag-scroll just ended — not a tap
@@ -632,6 +662,11 @@ function frameBody(now, dt) {
     if (input.wasPressed('ArrowUp')) recordsCursor = Math.max(0, recordsCursor - 1);
     if (input.wasPressed('ArrowDown') && recordsList.length) recordsCursor = Math.min(recordsList.length - 1, recordsCursor + 1);
     if (escP) closeRecords();
+  } else if (helpOpen) {
+    // H10 : écran lecture seule — ↑↓ font défiler la liste (borné), Échap/P/B/H retournent (pile H6).
+    if (input.wasPressed('ArrowUp')) helpScroll = Math.max(0, helpScroll - 1);
+    if (input.wasPressed('ArrowDown')) helpScroll = Math.min(helpScrollMax(), helpScroll + 1);
+    if (escP || input.wasPressed('KeyH')) closeHelp();
   } else if (pause.on) {
     // M1 : menu pause navigable — le curseur pilote la reprise/options/quitter ;
     // Échap/P restent la reprise directe, G/O restent des raccourcis.
@@ -646,6 +681,8 @@ function frameBody(now, dt) {
     openSettings(); // idée 2 : options depuis le picker — H6 : la pile retient la phase
   } else if (input.wasPressed('KeyL') && (phase === 'garage' || phase === 'circuit')) {
     openRecords(); // H9 : écran RECORDS — entrée provisoire jusqu'au hub (H1) ; même fenêtre que les options
+  } else if (input.wasPressed('KeyH') && (phase === 'garage' || phase === 'circuit')) {
+    openHelp(); // H10 : écran AIDE/CONTRÔLES — même fenêtre provisoire jusqu'au hub (H1) ; B (manette menu) = retour
   } else if (pause.hold(phase, gameState.state === State.PLAYING, escP)) {
     // M1 : à l'ouverture du menu, curseur remis en tête pour une entrée propre.
     pauseMenu.reset();
@@ -660,6 +697,7 @@ function frameBody(now, dt) {
     // on le referme : il ne vit que depuis garage/circuit, ou une pause en course.
     if (settingsOpen && phase !== 'garage' && phase !== 'circuit') { settingsOpen = false; nav.clear(); } // H6 : aucun overlay ne survit au changement de phase
     if (recordsOpen && phase !== 'garage' && phase !== 'circuit') { recordsOpen = false; nav.clear(); } // H9 : idem pour l'écran records
+    if (helpOpen && phase !== 'garage' && phase !== 'circuit') { helpOpen = false; nav.clear(); } // H10 : idem pour l'écran aide
     if (phase === 'racing') { goFlashUntil = now + GO_FLASH_MS; camera.shake(16); engineAudio.countdownBeep(0); } // idée 9 : bip aigu au GO (solo et MP)
     if (phase === 'countdown') { countdownRevs.reset(); lastCountdownDigit = null; } // nouveau décompte : régime au ralenti + bips à venir
     if (phase !== 'countdown' && phase !== 'racing') engineAudio.silence(); // garage/menu/tableau : plus de moteur
@@ -667,8 +705,8 @@ function frameBody(now, dt) {
     phaseChangedAt = now;
   }
   // ---- update ----
-  if (settingsOpen || recordsOpen) {
-    // idée 2 / H9 : le modal ou l'écran records a la main — aucune autre mise à jour de phase ce tour-ci
+  if (settingsOpen || recordsOpen || helpOpen) {
+    // idée 2 / H9 / H10 : le modal, l'écran records ou l'écran aide a la main — aucune autre mise à jour de phase ce tour-ci
   } else if (phase === 'intro') {
     if (input.pressed.size > 0) introGesture(); // any key skips the intro
   } else if (phase === 'garage') {
@@ -911,7 +949,8 @@ function frameBody(now, dt) {
 
   // Touch layer state for this frame (see src/touch.js).
   touch.buttonsVisible = (phase === 'countdown' || phase === 'racing') && pause.steps;
-  touch.listRect = (phase === 'garage' && garage.wheelDone) ? garage.listPanelRect : null;
+  touch.listRect = helpOpen ? helpLayout(w, h).list // H10 : la liste d'aide défile au glisser (dy par ligne)
+    : (phase === 'garage' && garage.wheelDone) ? garage.listPanelRect : null;
 
   if (phase === 'intro') { drawIntroScreen(ctx, w, h, now); return; }
 
@@ -989,6 +1028,8 @@ function frameBody(now, dt) {
   if (settingsOpen) drawSettingsOverlay(ctx, w, h, settingsMenu, now);
   // H9 : écran RECORDS — au-dessus de tout, comme les options (lecture seule).
   if (recordsOpen) drawRecordsOverlay(ctx, w, h, recordsList, recordsCursor, now);
+  // H10 : écran AIDE — au-dessus de tout, comme les options (lecture seule).
+  if (helpOpen) drawHelpOverlay(ctx, w, h, now);
 }
 
 // ---- improvement backlog overlays (update_amelioration.md) ----------------------------
@@ -1320,6 +1361,91 @@ function drawRecordsOverlay(ctx, w, h, rows, cursor, now) {
   ctx.font = `${Math.round(z.fs * 0.82)}px "Courier New", monospace`;
   ctx.fillStyle = '#8fa3bf';
   ctx.fillText('↑↓ ligne · Échap/B retour', w / 2, z.panel.y + z.panel.h + z.fs * 1.3);
+  ctx.restore();
+}
+
+// H10 : écran AIDE / CONTRÔLES — lecture seule. Tableau 4 colonnes (action / clavier /
+// tactile / manette) groupé CONDUITE / COURSE / MENU (données pures de src/help.js) ; en
+// étroit (<640 px) les colonnes se replient en un bloc par ligne. Défilement borné par
+// helpMaxScroll (↑↓ clavier/manette, glisser tactile via listRect), bouton RETOUR (même
+// composant que les options), Échap/B/H pop la pile (câblage plus haut).
+function drawHelpOverlay(ctx, w, h, now) {
+  const z = helpLayout(w, h);
+  const rows = helpFlatRows();
+  const maxS = helpMaxScroll(HELP_GROUPS, { view: z.view });
+  const start = Math.max(0, Math.min(maxS, helpScroll));
+  ctx.save();
+  ctx.fillStyle = 'rgba(6,8,12,0.78)';
+  ctx.fillRect(0, 0, w, h);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  // Titre au-dessus du panneau (même motif que OPTIONS / RECORDS).
+  ctx.font = `bold ${Math.round(z.fs * 1.4)}px "Courier New", monospace`;
+  ctx.fillStyle = '#f5a623';
+  ctx.fillText('AIDE / CONTRÔLES', w / 2, z.panel.y - z.fs * 1.15);
+  // Panneau.
+  roundRectPath(ctx, z.panel.x, z.panel.y, z.panel.w, z.panel.h, 14);
+  ctx.fillStyle = 'rgba(10,12,16,0.96)';
+  ctx.fill();
+  ctx.strokeStyle = '#f5a623';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  // Liste défilante : clippée au rect list, en-têtes de groupe entrelacés.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(z.list.x, z.list.y, z.list.w, z.list.h);
+  ctx.clip();
+  for (let i = 0; i < rows.length; i++) {
+    const gi = i - start;
+    if (gi < 0 || gi >= z.view) continue;
+    const r = rows[i];
+    const y = z.rowsTop + z.rowH * (gi + 0.5);
+    if (r.title) {
+      // En-tête de groupe : ambré + trait séparateur.
+      ctx.textAlign = 'left';
+      ctx.font = `bold ${Math.round(z.fs)}px "Courier New", monospace`;
+      ctx.fillStyle = '#f5a623';
+      ctx.fillText(r.title, z.list.x, y);
+      ctx.strokeStyle = 'rgba(245,166,35,0.35)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(z.list.x, y + z.rowH * 0.42);
+      ctx.lineTo(z.list.x + z.list.w, y + z.rowH * 0.42);
+      ctx.stroke();
+      continue;
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#cfd6e6';
+    if (z.cols) {
+      // Large : 4 colonnes alignées sur la géométrie partagée.
+      ctx.font = `${Math.round(z.fs * 0.95)}px "Courier New", monospace`;
+      ctx.fillText(r.action, z.cols.action.x, y);
+      ctx.fillText(r.kb, z.cols.kb.x, y);
+      ctx.fillText(r.touch, z.cols.touch.x, y);
+      ctx.fillText(r.pad, z.cols.pad.x, y);
+    } else {
+      // Phone : bloc replié — action à gauche, équivalents (≠ « — ») à droite.
+      ctx.font = `bold ${Math.round(z.fs * 0.95)}px "Courier New", monospace`;
+      ctx.fillText(r.action, z.list.x, y);
+      ctx.textAlign = 'right';
+      ctx.font = `${Math.round(z.fs * 0.85)}px "Courier New", monospace`;
+      ctx.fillStyle = '#8fa3bf';
+      const equiv = [r.kb, r.touch, r.pad].filter((v) => v && v !== '—').join(' · ');
+      ctx.fillText(equiv || '—', z.list.x + z.list.w, y);
+    }
+  }
+  ctx.restore(); // fin du clip
+  // Bouton RETOUR (même composant que les options).
+  drawSettingButton(ctx, z.back, 'RETOUR', false, true);
+  // Pied : rappel clavier/manette + position dans la liste quand elle déborde.
+  const footerY = z.panel.y + z.panel.h + z.fs * 1.3;
+  if (footerY < h) {
+    ctx.textAlign = 'center';
+    ctx.font = `${Math.round(z.fs * 0.82)}px "Courier New", monospace`;
+    ctx.fillStyle = '#8fa3bf';
+    const pos = maxS > 0 ? `${start + 1}–${Math.min(rows.length, start + z.view)} / ${rows.length} · ` : '';
+    ctx.fillText(`${pos}↑↓ défile · Échap/B/H retour`, w / 2, footerY);
+  }
   ctx.restore();
 }
 

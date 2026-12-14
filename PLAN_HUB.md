@@ -276,14 +276,33 @@ clés `circuitKey`, ★) et marqueur fantôme (`GhostStore`) — le hub devient 
 **But** : toutes les touches et gestes en un endroit (X/C/V lumières, F NOS, R respawn, G garage,
 Échap pause…) avec leurs équivalents tactiles/manette.
 
-- [ ] Fichiers : nouveau `src/help.js` (données pures `HELP_GROUPS` : action / clavier / tactile /
+- [x] Fichiers : nouveau `src/help.js` (données pures `HELP_GROUPS` : action / clavier / tactile /
   manette, groupées CONDUITE, COURSE, MENU), `src/main.js` (écran AIDE câblé sur la pile, scroll
   si long, RETOUR), `tests/improvements.mjs`.
-- [ ] Étapes : tableau 4 colonnes lisible sur phone (colonnes repliées en blocs par groupe si
+- [x] Étapes : tableau 4 colonnes lisible sur phone (colonnes repliées en blocs par groupe si
   largeur < seuil) ; données unique source des hints de H7 ? **non — H7 reste dans `input.js`,
   `help.js` documente l'ensemble** ; RETOUR vers le hub.
-- [ ] Critère : chaque contrôle du jeu y figure (référence : README + hints existants) ; lecture seule.
-- [ ] Test : `HELP_GROUPS` pur (chaque contrôle attendu présent, 4 colonnes non vides).
+- [x] Critère : chaque contrôle du jeu y figure (référence : README + hints existants) ; lecture seule.
+- [x] Test : `HELP_GROUPS` pur (chaque contrôle attendu présent, 4 colonnes non vides).
+
+> **Livrée.** `src/help.js` (nouveau module pur) : données pures `HELP_GROUPS` — CONDUITE (8
+> contrôles), COURSE (6), MENU (11), 4 colonnes action / clavier / tactile / manette ('—' = non
+> applicable sur cet appareil), source du tableau des contrôles du README (H7 reste dans `input.js`,
+> `help.js` documente l'ensemble) ; helpers purs `helpFlatRows` (en-têtes de groupe entrelacés),
+> `helpMaxScroll` (borné, jamais négatif), `helpLayout(w,h)` (géométrie partagée dessin↔tap : police
+> qui scale avec h, étroit = w < 640 → 4 colonnes repliées en un bloc par ligne (cols null), sinon 4
+> colonnes dans le panneau, liste, RETOUR sous les lignes, lignes visibles). `src/main.js` : état
+> `helpOpen`/`helpScroll` empilé sur la pile H6 (`nav.push('help', {from: phase})`, `closeHelp` ne pop
+> que si AIDE AU SOMMET, purge au changement de phase comme options/records) ; `drawHelpOverlay`
+> lecture seule (en-têtes ambrés + trait séparateur, 4 colonnes en large / bloc replié en étroit,
+> RETOUR même composant que les options) ; défilement : ↑↓ clavier, glisser tactile via `touch.listRect`
+> (dy par ligne, borné par `helpScrollMax`) ; clic : seul RETOUR répond ; entrée `KeyH` depuis
+> garage/picker (même fenêtre provisoire que O/L, jusqu'au hub H1) ; B (manette menu) = retour via la
+> pile ; `settingsOpen || recordsOpen || helpOpen` gèle la mise à jour de phase. `tests/improvements.mjs` :
+> section H10 (35 assertions — groupes/ordre, 4 colonnes non vides, contrôles attendus par groupe,
+> lignes aplatie + en-têtes, scroll borné, layout large (4 colonnes dans le panneau, RETOUR sous les
+> lignes), layout étroit (cols null, RETOUR dans le panneau)). Suite complète verte ; parcours
+> navigateur manuel différé au test conjoint de fin de chantier (comme H6/H3+H4/H9).
 
 ---
 
