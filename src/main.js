@@ -1504,7 +1504,10 @@ function dismissIntro() {
 // sortie : phase garage + fondu de phase + focus mobileKbd DANS le geste de tap,
 // critère iOS) ; les trois autres ouvrent leur overlay via la pile H6.
 function hubActivate(id = hub.activate()) {
-  if (id === 'solo' || id === 'mp') { mode = id; dismissIntro(); return; }
+  // garage.mode suit le hub : la roue solo lit ce drapeau pour lancer sa
+  // rotation elle-même, sinon elle attend un tirage serveur ('draw') qui
+  // n'arrivera jamais en solo.
+  if (id === 'solo' || id === 'mp') { mode = id; garage.mode = id; dismissIntro(); return; }
   if (id === 'options') openSettings();
   else if (id === 'records') openRecords();
   else if (id === 'help') openHelp();
