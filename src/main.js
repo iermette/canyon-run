@@ -34,6 +34,7 @@ import { soundFor } from './engineSounds.js';                           // mappi
 import { drawMinimap } from './minimap.js';                              // idée 3 : minimap + flèche de retour (coin haut droit)
 import { ToastQueue, recordToastText, garageRandomToastText, garageFavToastText, circuitRandomToastText, mpLeftToastText, settingsResetToastText } from './toasts.js'; // M10 : toasts screen-space (feedback transitoire des actions de menu)
 import { HELP_GROUPS, helpFlatRows, helpLayout, helpMaxScroll } from './help.js'; // H10 : écran AIDE/CONTRÔLES — données pures + géométrie (module pur testable)
+import { HubMenu, hubItems, hubZones, hubGesture } from './hub.js'; // H1 : hub du titre — menu pur (curseur, zones dessin↔hit-test, premier geste) testable
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -404,6 +405,13 @@ function closeHelp() {
   helpScroll = 0;
   nav.pop();
 }
+// H1 : hub du titre — « appuie sur une touche » devient une vraie liste (JOUER SOLO /
+// MULTIJOUER / OPTIONS / RECORDS / AIDE). Logique pure dans src/hub.js (HubMenu,
+// hubItems, hubZones, hubGesture) ; ici seulement le câblage. hubReady : la première
+// interaction est consumée par le déblocage audio + thème, les suivantes naviguent.
+const hubInit = hubItems(mode);
+const hub = new HubMenu(hubInit.items, hubInit.cursor);
+let hubReady = false;
 let draftActive = false;                   // idée 3 : aspiration active cette frame
 const nearMissSeen = new Map();             // idée 2 : index d'obstacle -> dernier bonus (ms)
 const popups = [];                          // idée 2 : textes "+150 FRÔLÉ" flottants (espace monde)
@@ -453,7 +461,7 @@ canvas.addEventListener('click', (e) => {
     return;
   }
   if (touch.consumeDrag()) return; // a list drag-scroll just ended — not a tap
-  if (phase === 'intro') { introGesture(); return; }
+  if (phase === 'intro') { hubClick(e.clientX, e.clientY); return; } // H1 : tap/clic sur une ligne du hub
   if (phase === 'scoring') {
     // Two exits (idea 6): the "Revanche" button replays the same category,
     // anywhere else on the board is "Suivant" -> the server sends the next lobby.
@@ -708,7 +716,8 @@ function frameBody(now, dt) {
   if (settingsOpen || recordsOpen || helpOpen) {
     // idée 2 / H9 / H10 : le modal, l'écran records ou l'écran aide a la main — aucune autre mise à jour de phase ce tour-ci
   } else if (phase === 'intro') {
-    if (input.pressed.size > 0) introGesture(); // any key skips the intro
+    // H1 : plus « any key skips » — le hub navigue (↑↓ en boucle, Entrée/A active).
+    hubUpdate(input);
   } else if (phase === 'garage') {
     // The name screen borrows the phone's soft keyboard via a hidden input; once
     // the name is confirmed, drop focus so it stops covering the picker.
@@ -952,7 +961,13 @@ function frameBody(now, dt) {
   touch.listRect = helpOpen ? helpLayout(w, h).list // H10 : la liste d'aide défile au glisser (dy par ligne)
     : (phase === 'garage' && garage.wheelDone) ? garage.listPanelRect : null;
 
-  if (phase === 'intro') { drawIntroScreen(ctx, w, h, now); return; }
+  if (phase === 'intro') {
+    // H1 : le hub vit sur le key art ; les overlays ouverts depuis le hub
+    // (options/records/aide) se superposent via la même queue de rendu.
+    drawIntroScreen(ctx, w, h, now);
+    drawOverlayStack(ctx, w, h, now);
+    return;
+  }
 
   camera.apply(ctx, w, h); // world space: car stays (near) centered
   world.draw(ctx, w, h);
@@ -1021,6 +1036,13 @@ function frameBody(now, dt) {
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
   }
+  drawOverlayStack(ctx, w, h, now);
+}
+
+// H1 : queue de rendu partagée — toasts + overlays (options/records/aide) au-dessus
+// de tout. Le chemin normal l'appelle après le fondu de phase ; la branche intro
+// l'appelle aussi : les overlays ouverts depuis le hub se superposent au key art.
+function drawOverlayStack(ctx, w, h, now) {
   // M10 : toasts screen-space — au-dessus de la scène et du fondu de phase, sous
   // le modal réglages (qui reste « au-dessus de tout »).
   toasts.draw(ctx, w, h);
@@ -1453,13 +1475,16 @@ function drawHelpOverlay(ctx, w, h, now) {
 
 // ---- intro screen -----------------------------------------------------------------
 
-// First interaction with the title screen: when autoplay was blocked, this gesture
-// enables the theme and is consumed (the title stays up one beat longer); once the
-// music plays — or if it can never play (no audio device) — gestures dismiss as usual.
+// First interaction with the title screen (H1) : when autoplay was blocked, this gesture
+// enables the theme (engineAudio.unlock() creates the AudioContext inside the user gesture;
+// titleMusic.start() begins the theme) and is CONSUMED by the hub (hubGesture, module pur) —
+// le titre reste une beat de plus. Une fois le thème en marche — ou s'il ne peut jamais
+// jouer (pas de périphérique audio) — le geste agit (navigation du hub).
 function introGesture() {
   engineAudio.unlock(); // contexte audio créé dans le geste utilisateur (politique d'autoplay)
-  if (titleMusic.canUnlock()) { titleMusic.start(); return; }
-  dismissIntro();
+  const g = hubGesture({ canUnlock: titleMusic.canUnlock(), ready: hubReady });
+  hubReady = g.ready;
+  return !g.consume; // true = le geste navigue le hub ; false = consumé par le thème
 }
 
 function dismissIntro() {
@@ -1472,9 +1497,45 @@ function dismissIntro() {
   if (mobileKbd) mobileKbd.focus();
 }
 
+// H1 : activation du hub — id → transition. SOLO/MP passent par dismissIntro (même
+// sortie : phase garage + fondu de phase + focus mobileKbd DANS le geste de tap,
+// critère iOS) ; les trois autres ouvrent leur overlay via la pile H6.
+function hubActivate(id = hub.activate()) {
+  if (id === 'solo' || id === 'mp') { mode = id; dismissIntro(); return; }
+  if (id === 'options') openSettings();
+  else if (id === 'records') openRecords();
+  else if (id === 'help') openHelp();
+}
+
+// H1 : clic/tap sur le hub — la ligne cliquée reçoit le curseur puis s'active
+// (tap = sélection directe, zéro clavier). Hors des lignes : rien. Zones partagées
+// avec le rendu (hubZones) — un seul calcul, dessin et hit-test ne divergent pas.
+function hubClick(cx, cy) {
+  if (!introGesture()) return; // première interaction : le thème l'avale
+  const z = hubZones(canvas.width / dpr, canvas.height / dpr);
+  const i = z.rows.findIndex((r) => cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h);
+  if (i < 0) return;
+  hub.setCursor(i);
+  hubActivate(z.rows[i].id);
+}
+
+// H1 : clavier/manette sur le hub — ↑↓ (W/S) déplacent le curseur en boucle, Entrée
+// active. La manette passe par wasPressed (gpPressed : D-pad déjà mappé vers ↑↓, A
+// vers Entrée — contexte menu). Toute touche compte comme geste (déblocage audio)
+// mais seule la navigation réagit.
+function hubUpdate(input) {
+  if (input.pressed.size === 0 && input.gpPressed.size === 0) return;
+  if (!introGesture()) return; // première interaction : le thème l'avale
+  if (input.wasPressed('ArrowUp') || input.wasPressed('KeyW')) hub.move(-1);
+  else if (input.wasPressed('ArrowDown') || input.wasPressed('KeyS')) hub.move(1);
+  if (input.wasPressed('Enter')) hubActivate();
+}
+
 // Power Drift title screen: the ComfyUI key art (assets/intro.png) cover-fitted,
-// darkened, with the game title over it. Any key or click dismisses it into the
-// garage. If the image is missing the screen still works (dark bg + text).
+// darkened, with the game title over it. H1 : le hub du titre (liste + curseur) occupe
+// la place de « appuie sur une touche » — activation par clic/tap, ↑↓/Entrée ou manette
+// (câblage plus haut : hubClick/hubUpdate). If the image is missing the screen still
+// works (dark bg + text).
 function drawIntroScreen(ctx, w, h, now) {
   ctx.save();
   ctx.fillStyle = '#0a0c10';
@@ -1510,11 +1571,24 @@ function drawIntroScreen(ctx, w, h, now) {
   ctx.font = `bold ${Math.max(14, ts * 0.17)}px "Courier New", monospace`;
   ctx.fillStyle = '#cfd6e6';
   ctx.fillText('D R I F T   ·   N I T R O   ·   C A N Y O N', w / 2, h * 0.40 + ts * 0.78);
-  // Pulsing hint
-  ctx.globalAlpha = 0.55 + 0.45 * Math.sin(now / 320);
-  ctx.font = `bold ${Math.max(13, ts * 0.15)}px "Courier New", monospace`;
-  ctx.fillStyle = '#ffd23e';
-  ctx.fillText('APPUIE SUR UNE TOUCHE OU CLIQUE POUR JOUER', w / 2, h - Math.max(48, h * 0.09));
+  // H1 : la liste du hub remplace « APPUIE SUR UNE TOUCHE ». Zones partagées avec le
+  // hit-test (hubZones, module pur src/hub.js) : dessin et clic ne peuvent pas diverger.
+  // Panneau sombre + liseré ambré (même motif que RECORDS) ; la ligne au curseur passe en
+  // #ffd23e avec « ▸ » ancré à gauche, les autres restent en #cfd6e6 centré.
+  const z = hubZones(w, h);
+  roundRectPath(ctx, z.panel.x, z.panel.y, z.panel.w, z.panel.h, 14);
+  ctx.fillStyle = 'rgba(10,12,16,0.88)';
+  ctx.fill();
+  ctx.strokeStyle = '#f5a623';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.font = `bold ${Math.round(z.fs)}px "Courier New", monospace`;
+  z.rows.forEach((r, i) => {
+    const focused = i === hub.cursor;
+    ctx.fillStyle = focused ? '#ffd23e' : '#cfd6e6';
+    ctx.fillText(r.label, r.x + r.w / 2, r.y + r.h / 2);
+    if (focused) ctx.fillText('▸', r.x + z.fs * 0.9, r.y + r.h / 2);
+  });
   ctx.restore();
 }
 

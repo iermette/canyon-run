@@ -53,20 +53,48 @@
 **But** : remplacer « appuie sur une touche » par un hub cliquable : JOUER SOLO, MULTIJOUER,
 OPTIONS, RECORDS, AIDE — souris/tactile + flèches/Entrée + manette (D-pad déjà mappé vers ↑↓).
 
-- [ ] Fichiers : nouveau `src/hub.js` (classe pure `HubMenu` : items à id/action, curseur, `move(±1)`
+- [x] Fichiers : nouveau `src/hub.js` (classe pure `HubMenu` : items à id/action, curseur, `move(±1)`
   en boucle, `activate()` → id ; `hubItems(mode)`), `src/main.js` (rendu par-dessus le key art
   existant `drawIntroScreen`, zones de clic/tap partagées dessin↔hit-test comme `scoreButtons`,
   câblage activation), `tests/improvements.mjs` (section hub).
-- [ ] Étapes : la phase `'intro'` garde le key art + titre, la ligne « APPUIE SUR UNE TOUCHE » est
+- [x] Étapes : la phase `'intro'` garde le key art + titre, la ligne « APPUIE SUR UNE TOUCHE » est
   remplacée par la liste du hub ; première interaction = `engineAudio.unlock()` + thème (inchangé),
   les interactions suivantes naviguent (↑↓/taper une ligne = curseur, Entrée/A/clic = activer) ;
   JOUER SOLO → garage solo, MULTIJOUER → garage mp (connexion gérée par H2), OPTIONS → pile options,
   RECORDS → pile records (H9), AIDE → pile aide (H10) ; la sortie du hub conserve le fondu de phase.
-- [ ] Critère : zéro dépendance clavier pour tout le parcours (souris, tactile, manette) ; le focus
+- [x] Critère : zéro dépendance clavier pour tout le parcours (souris, tactile, manette) ; le focus
   `mobileKbd` du nom reste dans le geste de tap (SOLO/MULTIJOUER vers garage) ; `input.pressed`
   ne saute plus le hub d'une touche quelconque.
-- [ ] Test : `tests/improvements.mjs` — curseur/move/boucle, activate → ids exacts, hit-test des
+- [x] Test : `tests/improvements.mjs` — curseur/move/boucle, activate → ids exacts, hit-test des
   lignes (clic dedans/dehors), première interaction ≠ activation directe.
+
+> **Livrée.** `src/hub.js` (nouveau module pur) : données pures `HUB_ITEMS` — ids `solo`/`mp`/
+> `options`/`records`/`help`, libellés JOUER SOLO / MULTIJOUER / OPTIONS / RECORDS / AIDE (id = contrat
+> d'activation, `main.js` mappe id → transition) ; `hubItems(mode)` — COPIES défensives (muter la liste
+> ne touche jamais `HUB_ITEMS`), curseur initial sur SOLO, ou sur MULTIJOUER quand le mode est déjà 'mp'
+> (contrat module : revenir au titre en mp garde le contexte) ; classe pure `HubMenu` — `move(±1)` EN
+> BOUCLE (le dernier item passe au premier et inversement), `setCursor` borné par modulo, `activate()` →
+> id exact sous le curseur (null si liste vide) ; `hubZones(w, h)` — géométrie PURE partagée dessin↔hit-
+> test (même convention que `settingsZones`) : liste ancrée en BAS de l'écran (l'ancienne place d'« APPUIE
+> SUR UNE TOUCHE »), sous le bloc titre+tagline, hauteur de ligne/interligne compressées proportionnellement
+> sur les écrans courts (paysage téléphone) ; `hubGesture({canUnlock, ready})` — règle du premier geste :
+> tant que le thème peut démarrer il est CONSOMMÉ par `engineAudio.unlock()` + `titleMusic.start()` (le
+> titre reste une beat de plus), une fois prêt — ou si le thème ne peut jamais jouer — le geste navigue.
+> `src/main.js` : `hub`/`hubReady` câblés au niveau du titre ; `introGesture()` applique `hubGesture`
+> (l'unlock reste dans le geste utilisateur) ; `hubActivate(id)` — SOLO/MP passent par `dismissIntro()`
+> (même sortie : garage + fondu de phase + `mobileKbd.focus()` DANS le geste de tap, critère iOS),
+> OPTIONS/RECORDS/AIDE ouvrent via la pile H6 (`openSettings`/`openRecords`/`openHelp`) ; `hubClick(cx, cy)`
+> — la ligne cliquée reçoit le curseur puis s'active (tap = sélection directe, zéro clavier), hors lignes =
+> rien, zones partagées avec le rendu (`hubZones`) donc dessin et hit-test ne peuvent pas diverger ;
+> `hubUpdate(input)` — ↑↓ (W/S) déplacent le curseur en boucle, Entrée active, manette via `wasPressed`
+> (D-pad → ↑↓, A → Entrée, contexte menu) ; la branche intro n'a plus « any key skips » ;
+> `drawIntroScreen` rend la liste sur le key art (marqueur ▸ ambré + halo sur la ligne focus, mêmes zones).
+> `tests/improvements.mjs` : section H1 (24 assertions — ids/ordre/libellés, hubItems curseurs solo/mp +
+> copie défensive, HubMenu boucle dans les deux sens + setCursor modulo + activate id exact + liste vide
+> null, zones 5 lignes alignées sur les items + clic au centre + coins = -1 + liste sous le titre dans le
+> bas de l'écran, 4 géométries 1920×1080 / 844×390 / 390×844 / 568×320, geste consumé / navigue / déjà
+> prêt). Suite complète verte ; parcours navigateur manuel différé au test conjoint de fin de chantier
+> (comme H6/H3+H4/H9/H10).
 
 ## H2 — Choix explicite du mode + connexion lazy
 

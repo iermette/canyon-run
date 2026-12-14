@@ -22,6 +22,7 @@ import { SettingsStore, SettingsMenu, SETTINGS_ITEMS, SETTINGS_STEP, SETTINGS_DE
 import { minimapBox, fitProjection, nextCheckpointS, arrowFor, drawMinimap } from '../src/minimap.js';
 import { RecordsStore, vehicleKey, circuitKey, fmtDelta, starRow, circuitLabel, recordsRows, circuitKeyLabel } from '../src/records.js';
 import { HELP_GROUPS, helpFlatRows, helpLayout, helpMaxScroll } from '../src/help.js';                       // H10 : AIDE pure (contrôles groupés + layout)
+import { HubMenu, hubItems, hubZones, hubGesture, HUB_ITEMS } from '../src/hub.js';                          // H1 : hub du titre (menu pur + zones + geste)
 import { Garage, chipVehicleShort } from '../src/garage.js';
 import { CircuitMenu } from '../src/circuitmenu.js';
 import { shouldRepeat, RepeatTracker, holdSteps } from '../src/repeat.js';
@@ -1630,6 +1631,66 @@ console.log('\n-- M9 : menu options — reset aux défauts, échantillon, Entré
   ok(zn.narrow === true && zn.cols === null, 'H10 layout étroit : colonnes repliées (cols null)');
   ok(zn.back.x >= zn.panel.x && zn.back.x + zn.back.w <= zn.panel.x + zn.panel.w && zn.back.y + zn.back.h <= zn.panel.y + zn.panel.h, 'H10 layout étroit : RETOUR dans le panneau');
   ok(zn.list.h > 0 && zn.view >= 1, 'H10 layout étroit : liste de hauteur positive');
+}
+
+// ---------------------------------------------------------------------------
+// H1 (PLAN_HUB) — vrai menu principal (hub) : src/hub.js pur (items, curseur en
+// boucle, zones partagées dessin↔hit-test, règle du premier geste). Critère : la
+// première interaction est consumée par le thème (pas d'activation directe), les
+// suivantes naviguent ; activate → ids exacts ; zéro clavier requis.
+{
+  // Items : 5 entrées, ids et libellés exacts (contrat d'activation de main.js).
+  ok(HUB_ITEMS.map((i) => i.id).join(',') === 'solo,mp,options,records,help', 'H1 ids : solo, mp, options, records, help (dans lordre)');
+  ok(HUB_ITEMS.map((i) => i.label).join(',') === 'JOUER SOLO,MULTIJOUER,OPTIONS,RECORDS,AIDE', 'H1 libellés : JOUER SOLO · MULTIJOUER · OPTIONS · RECORDS · AIDE');
+
+  // hubItems(mode) : curseur initial — SOLO par défaut, MULTIJOUER si mode mp ;
+  // les items sont des COPIES (muter la liste du hub ne touche pas HUB_ITEMS).
+  ok(hubItems('solo').cursor === 0 && hubItems('mp').cursor === 1, 'H1 hubItems : curseur initial solo → 0, mp → 1');
+  const hi = hubItems();
+  hi.items[0].label = 'PIRATE';
+  ok(HUB_ITEMS[0].label === 'JOUER SOLO', 'H1 hubItems : copie défensive (HUB_ITEMS intact)');
+
+  // HubMenu : move en BOUCLE (enveloppe), setCursor borné par modulo, activate → id.
+  const m = new HubMenu();
+  ok(m.cursor === 0 && m.current.id === 'solo', 'H1 menu : curseur initial 0, courant solo');
+  ok(m.move(-1) === 4 && m.current.id === 'help', 'H1 menu : move(-1) depuis le haut → dernier (boucle)');
+  ok(m.move(1) === 0 && m.current.id === 'solo', 'H1 menu : move(1) depuis le bas → retour au premier (boucle)');
+  m.move(1); m.move(1); m.move(1); // move() retourne le curseur (pas this) — pas de chaînage
+  ok(m.cursor === 3, 'H1 menu : trois move(1) → index 3');
+  ok(m.setCursor(7) === 2 && m.current.id === 'options', 'H1 menu : setCursor borné par modulo (7 → 2)');
+  ok(m.setCursor(-1) === 4, 'H1 menu : setCursor(-1) → dernier (boucle)');
+  m.setCursor(2);
+  ok(m.activate() === 'options', 'H1 menu : activate → id exact sous le curseur');
+  ok(new HubMenu([]).activate() === null, 'H1 menu : activate sur liste vide → null');
+
+  // activate → ids exacts sur chaque index.
+  const ids = [];
+  for (let i = 0; i < HUB_ITEMS.length; i++) ids.push(new HubMenu(undefined, i).activate());
+  ok(ids.join(',') === 'solo,mp,options,records,help', 'H1 activate : chaque curseur donne son id exact');
+
+  // Zones : 5 lignes dans lordre, hit-test dedans/dehors (même géométrie que le
+  // rendu — un seul calcul hubZones, dessin et clic ne peuvent pas diverger).
+  const z = hubZones(1280, 720);
+  ok(z.rows.length === 5 && z.rows.every((r, i) => r.id === HUB_ITEMS[i].id && r.label === HUB_ITEMS[i].label), 'H1 zones : 5 lignes, ids et libellés alignés sur les items');
+  const hit = (zz, x, y) => zz.rows.findIndex((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+  ok(z.rows.every((r, i) => hit(z, r.x + r.w / 2, r.y + r.h / 2) === i), 'H1 zones : clic au centre dune ligne → cette ligne');
+  ok(hit(z, 4, 4) === -1 && hit(z, 1276, 716) === -1, 'H1 zones : hors des lignes (coins) → -1');
+  ok(z.rows[0].y > 720 * 0.4 && z.rows[4].y + z.rows[4].h <= 720, 'H1 zones : liste sous le titre, dans le bas de lécran');
+
+  // Responsive : desktop, paysage téléphone, portrait, très petit — lignes
+  // positives, ordonnées, non chevauchées, dans le canvas.
+  for (const [tw, th] of [[1920, 1080], [844, 390], [390, 844], [568, 320]]) {
+    const zz = hubZones(tw, th);
+    const inside = zz.rows.every((r) => r.h >= 14 && r.x >= 0 && r.x + r.w <= tw && r.y >= 0 && r.y + r.h <= th);
+    const sorted = zz.rows.every((r, i) => i === 0 || r.y >= zz.rows[i - 1].y + zz.rows[i - 1].h);
+    ok(inside && sorted, `H1 zones ${tw}×${th} : lignes positives, ordonnées, dans le canvas`);
+  }
+
+  // Premier geste (critère H1) : thème jouable → le geste est CONSUMÉ (pas
+  // d'activation directe) ; thème impossible ou déjà prêt → il navigue.
+  ok(hubGesture({ canUnlock: true, ready: false }).consume === true, 'H1 geste : première interaction (thème jouable) → consumée');
+  ok(hubGesture({ canUnlock: false, ready: false }).consume === false, 'H1 geste : thème impossible → navigue tout de suite');
+  ok(hubGesture({ canUnlock: true, ready: true }).consume === false, 'H1 geste : thème déjà prêt → navigue');
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);
