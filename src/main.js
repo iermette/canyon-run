@@ -28,6 +28,7 @@ import { fadeAlpha } from './utils.js';                                // idée 
 import { Pause, PauseMenu } from './pause.js';                                     // idée 1 : pause (Échap/P) — machine à états testable
 import { SettingsStore, SettingsMenu, playItemSample } from './settings.js';           // idée 2 : réglages — volumes, shake, flash (persistance localStorage)
 import { FavoritesStore } from './favorites.js';                       // M4 : favoris du garage (étoiles, persistés localStorage)
+import { NavStack, backTarget } from './navstack.js';                            // H6 : pile d'overlays — retour unifié (Échap/B pop avant tout contrat module)
 import { EngineAudio, CountdownRevs } from './engineaudio.js';           // bruit moteur calé sur le régime + réving sur place
 import { soundFor } from './engineSounds.js';                           // mapping véhicule → enregistrement d'échappement
 import { drawMinimap } from './minimap.js';                              // idée 3 : minimap + flèche de retour (coin haut droit)
@@ -342,6 +343,21 @@ const pauseMenu = new PauseMenu(mode);       // M1 : menu curseur du menu pause 
 const settings = new SettingsStore(typeof localStorage !== 'undefined' ? localStorage : null);
 const settingsMenu = new SettingsMenu(settings); // curseur du menu — logique pure, testable
 let settingsOpen = false;                        // modal ouvert ?
+// H6 : pile d'overlays — les options d'abord, mais records/aide/menu global
+// (H9/H10/H5) suivront. La pile décide qui reprend la main au retour (Échap/B) ;
+// le focus est capturé au push pour être restitué au pop.
+const nav = new NavStack('base');
+function openSettings() {
+  settingsOpen = true;
+  settingsMenu.reset(); // entrée propre, curseur en tête
+  nav.push('settings', { from: pause.on ? 'pause' : phase });
+}
+function closeSettings() {
+  if (backTarget(nav) !== 'overlay') return; // la pile décide : rien à pop, rien à fermer
+  settingsOpen = false;
+  nav.pop();
+  applySettings();
+}
 applySettings();                                 // appliquer les valeurs persistées dès le démarrage
 let draftActive = false;                   // idée 3 : aspiration active cette frame
 const nearMissSeen = new Map();             // idée 2 : index d'obstacle -> dernier bonus (ms)
@@ -547,7 +563,11 @@ function frame(now) {
 
 function frameBody(now, dt) {
   toasts.update(dt); // M10 : les toasts vieillissent même en pause/réglages (feedback transitoire)
-  input.pollGamepad(); // idée 8 : manette — poll avant toute lecture clavier/touch
+  // idée 8 : manette — poll avant toute lecture clavier/touch. H6 : en contexte
+  // menu (intro, garage, circuit, pause, options, score) B devient le retour
+  // générique mappé sur Escape ; en course il reste le clignotant droit.
+  const menuCtx = settingsOpen || pause.on || phase !== 'racing';
+  input.pollGamepad(undefined, menuCtx ? 'menu' : 'race');
   // Idée 1 : pause — Échap/P fige la simulation pendant la course. La pause ne vit
   // que pendant 'racing' : si la phase change (fin de manche, garage…), on la relâche
   // pour ne pas la propager à la manche suivante.
@@ -559,7 +579,7 @@ function frameBody(now, dt) {
     // ÉCHANTILLON de test du volume focalisé, ou fermeture (item RETOUR / sans action).
     // Échap/P ferment aussi. La pause, si elle était là, reste.
     const settingsAct = settingsMenu.update(input);
-    if (settingsAct === 'back') { settingsOpen = false; applySettings(); }
+    if (settingsAct === 'back') closeSettings(); // H6 : pop la pile — l'écran couvert (pause, picker…) reprend la main, curseurs préservés
     else if (settingsAct === 'reset') { settings.resetValues(); applySettings(); toasts.push(settingsResetToastText()); }
     else if (settingsAct === 'sample') playItemSample(settingsMenu.item, { engine: engineAudio, music: titleMusic });
   } else if (pause.on) {
@@ -571,9 +591,9 @@ function frameBody(now, dt) {
       if (mode === 'mp' && net.connected) net.send({ t: 'quit' });
       pause.reset();
       toGarage();
-    } else if (act === 'options') { settingsOpen = true; settingsMenu.reset(); } // idée 2 : options depuis la pause
+    } else if (act === 'options') openSettings(); // idée 2 : options depuis la pause — H6 : la pile retient « pause »
   } else if (input.wasPressed('KeyO') && (phase === 'garage' || phase === 'circuit')) {
-    settingsOpen = true; settingsMenu.reset(); // idée 2 : options depuis le picker
+    openSettings(); // idée 2 : options depuis le picker — H6 : la pile retient la phase
   } else if (pause.hold(phase, gameState.state === State.PLAYING, escP)) {
     // M1 : à l'ouverture du menu, curseur remis en tête pour une entrée propre.
     pauseMenu.reset();
@@ -586,7 +606,7 @@ function frameBody(now, dt) {
   if (phase !== lastPhase) {
     // Idée 2 : la phase a changé sous le modal (départ MP serveur, fin de manche) —
     // on le referme : il ne vit que depuis garage/circuit, ou une pause en course.
-    if (settingsOpen && phase !== 'garage' && phase !== 'circuit') settingsOpen = false;
+    if (settingsOpen && phase !== 'garage' && phase !== 'circuit') { settingsOpen = false; nav.clear(); } // H6 : aucun overlay ne survit au changement de phase
     if (phase === 'racing') { goFlashUntil = now + GO_FLASH_MS; camera.shake(16); engineAudio.countdownBeep(0); } // idée 9 : bip aigu au GO (solo et MP)
     if (phase === 'countdown') { countdownRevs.reset(); lastCountdownDigit = null; } // nouveau décompte : régime au ralenti + bips à venir
     if (phase !== 'countdown' && phase !== 'racing') engineAudio.silence(); // garage/menu/tableau : plus de moteur
@@ -612,6 +632,7 @@ function frameBody(now, dt) {
     // MP round start is server-driven now: each player confirms their own car and
     // the room begins once everyone has (or the 50s window expires).
     else if (mode === 'mp' && action === 'draw') net.send({ t: 'draw' });
+    else if (action === 'back') garage.backToWheel(); // H6 : Échap/B sans filtre sur le picker → la roue posée, famille conservée
   } else if (phase === 'circuit') {
     dispatchCircuitAction(circuitMenu.update(input));
   } else if (phase === 'countdown') {

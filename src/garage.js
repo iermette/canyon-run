@@ -154,6 +154,14 @@ export class Garage {
     this.rebuild();
   }
 
+  // H6 : retour du picker vers la roue déjà posée. La famille est déjà tirée
+  // (le picker n'est atteint que via elle) — aucun nouveau tirage ; un
+  // ENTRÉE relancera le picker sur la même liste.
+  backToWheel() {
+    this.wheelDone = false;
+    return null;
+  }
+
   // Re-arm the roulette so a fresh family is drawn each time we enter the garage.
   resetWheel() {
     this.spin = new Roulette(FAMILIES.length);
@@ -352,10 +360,15 @@ export class Garage {
     if (input.wasPressed('ArrowRight')) { this.cycleSort(1); return null; }
     if (input.wasPressed('ArrowLeft')) { this.cycleSort(-1); return null; }
 
-    // Text goes to the search box; BackSpace deletes, Escape clears the filter.
+    // Text goes to the search box; BackSpace deletes, Escape clears the filter —
+    // then returns to the already-landed wheel (H6 : le retour n'a pas de
+    // cul-de-sac ; la famille tirée est conservée, un ENTRÉE y revient).
     if (input.wasPressed('BackSpace') && this.query) { this.query = this.query.slice(0, -1); this.rebuild(); return null; }
     if (input.wasPressed('Escape')) {
       if (this.query || this.region !== 'ALL' || this.favOnly) { this.query = ''; this.region = 'ALL'; this.favOnly = false; this.rebuild(); return null; }
+      // En manche mp en cours le garage reste affiché à côté de la course :
+      // Escape n'y garde que son rôle d'effacement de filtre (garde plus bas).
+      if (!(this.mode === 'mp' && this.raceInProgress)) return 'back';
     }
     const typed = input.drainChars();
     if (typed) { this.query = (this.query + typed).slice(0, 24); this.rebuild(); return null; }

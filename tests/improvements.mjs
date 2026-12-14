@@ -26,6 +26,8 @@ import { CircuitMenu } from '../src/circuitmenu.js';
 import { shouldRepeat, RepeatTracker, holdSteps } from '../src/repeat.js';
 import { FavoritesStore, FAVORITES_KEY } from '../src/favorites.js';
 import { ToastQueue, recordToastText, garageRandomToastText, garageFavToastText, circuitRandomToastText, mpLeftToastText, settingsResetToastText } from '../src/toasts.js';
+import { NavStack, backTarget } from '../src/navstack.js';                 // H6 : pile d'overlays (retour unifié)
+import { FAMILIES } from '../src/families.js';                             // H6 : familles de la roue du garage
 
 let fails = 0;
 function ok(cond, msg) {
@@ -1301,6 +1303,83 @@ console.log('\n-- M9 : menu options — reset aux défauts, échantillon, Entré
   threw = false;
   try { tm.playSample(); } catch { threw = true; }
   ok(!threw, 'M9 : TitleMusic.playSample() sans thème → no-op sûr');
+}
+
+// ---------------------------------------------------------------------------
+// H6 (PLAN_HUB) — pile d'overlays + retour unifié : le module pur NavStack,
+// B→Échap en contexte menu (mapGamepad/pollGamepad) et le retour
+// picker→roue au garage (famille conservée, pas de nouveau tirage).
+// ---------------------------------------------------------------------------
+{
+  // -- NavStack pur --
+  const nav = new NavStack('base');
+  ok(nav.depth === 1 && nav.items.length === 0 && nav.screen === 'base', 'H6 pile : neuf → base, pile vide, depth 1');
+  ok(!nav.isOpen('settings') && !nav.isTop('settings'), 'H6 pile : neuf → aucun overlay nommé');
+  ok(backTarget(nav) === 'base', 'H6 pile : vide → backTarget base');
+  nav.clear();
+  ok(nav.depth === 1 && nav.screen === 'base', 'H6 pile : clear sur pile vide → no-op');
+  nav.push('settings', { from: 'pause' });
+  ok(nav.depth === 2 && nav.screen === 'settings' && nav.isOpen('settings') && nav.isTop('settings'), 'H6 pile : push → depth 2, screen settings, ouvert et au sommet');
+  const topItem = nav.items[nav.items.length - 1];
+  ok(topItem !== undefined && topItem.focus !== null && topItem.focus.from === 'pause', 'H6 pile : focus capturé au push');
+  ok(backTarget(nav) === 'overlay', 'H6 pile : ouverte → backTarget overlay');
+  nav.replace('records');
+  ok(nav.depth === 2 && nav.screen === 'records' && !nav.isTop('settings') && nav.isTop('records'), 'H6 pile : replace → même profondeur, sommet remplacé');
+  nav.push('help', null);
+  ok(nav.depth === 3, 'H6 pile : 2e push → depth 3');
+  const popped = nav.pop();
+  ok(popped !== null && popped.screen === 'help' && popped.focus === null && nav.screen === 'records' && nav.depth === 2, 'H6 pile : pop → rend {screen, focus}, retour au screen précédent');
+  const popped2 = nav.pop();
+  ok(popped2 !== null && popped2.screen === 'records' && nav.depth === 1 && nav.screen === 'base' && nav.items.length === 0, 'H6 pile : dernier pop → base, pile vide');
+  ok(nav.pop() === null, 'H6 pile : pop sur pile vide → null défensif');
+  nav.push('a'); nav.push('b'); nav.clear();
+  ok(nav.depth === 1 && nav.items.length === 0 && nav.screen === 'base', 'H6 pile : clear → vidage complet vers base');
+
+  // -- B→Échap en contexte menu (mapGamepad + pollGamepad) --
+  const pad = (btnVals = {}) => {
+    const buttons = [];
+    for (let i = 0; i < 17; i++) { const v = btnVals[i] || 0; buttons.push({ pressed: v > 0.5, value: v }); }
+    return { connected: true, buttons, axes: [0, 0] };
+  };
+  let m = mapGamepad(pad({ 1: 1 }), 'menu');
+  ok(m.held.has('Escape') && !m.held.has('KeyV'), 'H6 manette : contexte menu → B = Escape (retour générique)');
+  m = mapGamepad(pad({ 1: 1 }), 'race');
+  ok(m.held.has('KeyV') && !m.held.has('Escape'), 'H6 manette : contexte course → B = KeyV (clignotant, inchangé)');
+  m = mapGamepad(pad({ 0: 1, 1: 1 }), 'menu');
+  ok(m.held.has('Enter') && m.held.has('Escape'), 'H6 manette : menu → A valide ET B retour (simultanés)');
+  const inp = new Input();
+  inp.pollGamepad(() => [pad({ 1: 1 })], 'menu');
+  ok(inp.wasPressed('Escape') && !inp.wasPressed('KeyV'), 'H6 pollGamepad : contexte menu → front sur Escape');
+  inp.endFrame();
+  inp.pollGamepad(() => [pad({ 1: 1 })]); // défaut = 'race' (compat avec l'appel existant)
+  ok(inp.wasPressed('KeyV') && !inp.wasPressed('Escape'), 'H6 pollGamepad : défaut course → front sur KeyV');
+
+  // -- Garage : retour picker → roue posée, famille conservée, pas de nouveau tirage --
+  const g = new Garage();
+  g.nameDone = true;
+  g.wheelDone = false;
+  g.spinStarted = true;
+  g.spin.spin(2, { rng: () => 0.5 }); // cible la famille 2, jitter nul
+  const enter = { wasPressed: (c) => c === 'Enter', isDown: () => false, drainChars: () => '' };
+  const esc = { wasPressed: (c) => c === 'Escape', isDown: () => false, drainChars: () => '' };
+  g.update(enter, 0); // Entrée pendant le spin → fast-forward → atterrissage
+  ok(g.spinDone && g.drawnFamily === 2, 'H6 garage : spin accéléré → famille 2 tirée (drawnFamily=2)');
+  g.update(enter, 1); // ENTRÉE sur la roue posée → picker
+  ok(g.wheelDone && g.list.every((v) => FAMILIES[2].vehicles.some((x) => x.id === v.id)), 'H6 garage : picker limité à la famille tirée');
+  ok(g.update(esc, 2) === 'back', 'H6 garage : Échap sans filtre sur le picker → back');
+  g.backToWheel();
+  ok(!g.wheelDone && g.spinStarted && g.spinDone && g.drawnFamily === 2,
+    'H6 garage : backToWheel → roue posée, famille conservée, pas de re-spin');
+  g.update(enter, 3); // un ENTRÉE relance le picker sur la même liste
+  ok(g.wheelDone && g.drawnFamily === 2 && g.list.length === FAMILIES[2].vehicles.length, 'H6 garage : re-entrée picker → même famille, même liste');
+  // Échap avec filtre actif : efface le filtre d'abord, pas de retour.
+  g.query = 'ae'; g.rebuild();
+  ok(g.update(esc, 4) === null && g.query === '', 'H6 garage : Échap avec filtre → filtre effacé, reste au picker');
+  // En mp pendant une course, le garage reste affiché à côté : Échap ne ferme rien.
+  g.mode = 'mp'; g.raceInProgress = true;
+  ok(g.update(esc, 5) === null, 'H6 garage : mp course en cours → Échap sans effet (le garage reste affiché)');
+  g.raceInProgress = false;
+  ok(g.update(esc, 6) === 'back', 'H6 garage : mp sans course → Échap → back (retour roue)');
 }
 
 console.log(fails === 0 ? '\nTOUT PASSE ✓' : `\n${fails} ÉCHEC(S) ✗`);

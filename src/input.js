@@ -35,8 +35,14 @@ function gpValue(b) {
 // Layout (Xbox-standard): left stick X = steer (analog), RT/LT = gas/brake
 // (analog throttle), LB = NOS, RB = turbo, X/B = blinkers, Y = headlight
 // flash, A = confirm, D-pad = arrows (menus).
+//
+// H6 : `context` bascule le bouton B (index 1). En course il est le clignotant
+// droit ; dans un menu (`'menu'`) il devient le retour générique, mappé sur
+// Échap — la même touche que le clavier. Une seule résolution de « retour »
+// donc, quel que soit l'appareil : les écrans n'ont rien à connaître de la
+// manette. A (index 0) reste la validation partout.
 const GP_DEADZONE = 0.15;
-export function mapGamepad(gp) {
+export function mapGamepad(gp, context = 'race') {
   const out = { steer: 0, throttle: 0, held: new Set() };
   if (!gp || gp.connected === false) return out;
   const val = (i) => gpValue(gp.buttons && gp.buttons[i]);
@@ -52,7 +58,8 @@ export function mapGamepad(gp) {
   // Face buttons -> blinkers (hold) / flash (edge) / confirm (edge).
   if (down(2)) out.held.add('KeyX');    // X  left blinker
   if (down(3)) out.held.add('KeyC');    // Y  headlight flash
-  if (down(1)) out.held.add('KeyV');    // B  right blinker
+  // B : clignotant droit en course, retour (Échap) dans les menus (H6).
+  if (down(1)) out.held.add(context === 'menu' ? 'Escape' : 'KeyV');
   if (down(0)) out.held.add('Enter');   // A  confirm
   // D-pad -> arrows (menu navigation).
   if (down(12)) out.held.add('ArrowUp');
@@ -101,7 +108,8 @@ export class Input {
   // is injectable for tests; defaults to navigator.getGamepads(). Recomputes
   // gpHeld from the live button state and derives gpPressed as the set of codes
   // that went down since the last poll (edge), so wasPressed fires once per press.
-  pollGamepad(getPads) {
+  // `context` ('race' | 'menu') est passé tel quel à mapGamepad — voir H6.
+  pollGamepad(getPads, context = 'race') {
     let pads;
     try {
       if (typeof getPads === 'function') pads = getPads();
@@ -110,7 +118,7 @@ export class Input {
     } catch (_) { pads = []; }
     let gp = null;
     for (const p of pads || []) { if (p && p.connected !== false) { gp = p; break; } }
-    const m = mapGamepad(gp);
+    const m = mapGamepad(gp, context);
     this.gpSteer = m.steer;
     this.gpThrottle = m.throttle;
     const prev = this._gpPrevHeld;

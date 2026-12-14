@@ -143,18 +143,43 @@ même menu global : options, retour au titre, abandonner la manche (contexte cou
 **But** : Échap/B recule toujours d'un niveau, jamais de cul-de-sac ; les overlays s'empilent et se
 dé-empilent proprement ; options ouverte depuis la pause revient en pause avec le même curseur.
 
-- [ ] Fichiers : `src/navstack.js` (brouillon déjà écrit — classe pure `NavStack` : push/pop/depth,
+- [x] Fichiers : `src/navstack.js` (brouillon déjà écrit — classe pure `NavStack` : push/pop/depth,
   snapshots de focus), `src/main.js` (pile réelle des overlays : options/records/aide/menu global ;
   Échap/B = pop prioritaire avant les contracts `'back'` des modules), `src/garage.js` (Échap
   picker→roue si aucun filtre/query), `tests/improvements.mjs` (section pile).
-- [ ] Étapes : hiérarchie : hub → (garage picker → roue) ; circuit solo → garage ; mp : jamais
+- [x] Étapes : hiérarchie : hub → (garage picker → roue) ; circuit solo → garage ; mp : jamais
   reculer au-delà de l'état lobby/connexion ; options empilées sur pause/course/garage/hub, pop →
   écran précédent avec curseur restauré ; contracts `'back'`/`'confirm'` des modules purs conservés.
-- [ ] Critère : depuis options (ouverte depuis pause) Échap revient en pause avec le même curseur ;
+- [x] Critère : depuis options (ouverte depuis pause) Échap revient en pause avec le même curseur ;
   depuis le picker sans filtre Échap revient à la roue ; en mp on ne perd jamais lobby/connexion ;
   aucun écran sans issue.
-- [ ] Test : `tests/improvements.mjs` — NavStack pur (push/pop/depth/snapshots) + parcours cablé
+- [x] Test : `tests/improvements.mjs` — NavStack pur (push/pop/depth/snapshots) + parcours cablé
   (vérification manuelle navigateur avec l'utilisateur en fin de chantier).
+
+> **Livrée.** Module pur `src/navstack.js` : classe `NavStack` (`push(screen, focus)` / `pop()` →
+> `{screen, focus}` / `replace` / `clear`, `depth` = items+1, `screen`, `isOpen(name)`, `isTop(name)`,
+> snapshots de focus) + fonction pure `backTarget(nav)` → `'base'`|`'overlay'` — la pile décide qui
+> rend la main, l'appelant applique. `src/input.js` : `mapGamepad(pad, context)` et
+> `pollGamepad(getPads, context)` — contexte `'menu'` : B → `Escape` (retour générique) au lieu du
+> clignotant ; `'race'` (défaut, compat) : B → `KeyV` inchangé ; A/RB → Enter/Space dans les deux.
+> `src/garage.js` : `backToWheel()` — retour picker→roue posée (famille et liste conservées, pas de
+> re-spin) ; Échap sans filtre sur le picker → contract `'back'` (le filtre passe d'abord : Échap avec
+> query efface le filtre et reste au picker) ; en mp course en cours le garage reste affiché, Échap
+> sans effet jusqu'à la fin de la manche. Câblage `src/main.js` : pile réelle — `openSettings()` pousse
+> `{from: pause|phase}`, `closeSettings()` pop via `backTarget` ; la branche settings consomme le retour
+> (`settingsMenu.update` → `'back'` → pop) avant tout autre contrat ; contexte manette propagé en tête
+> de `frameBody` (`menuCtx = settingsOpen || pause.on || phase !== 'racing'`, mémoire #497) ; changement
+> de phase sous modal → fermeture + `nav.clear()` (aucun overlay ne survit) ; dispatch garage
+> `'back'` → `backToWheel()`. Curseurs : l'écran couvert n'est jamais réinitialisé à l'ouverture des
+> options (le curseur pause survit donc tel quel), le curseur settings repart à chaque ouverture propre.
+> Écarts assumés : (1) la pile ne porte encore que l'overlay options — records/aide/menu global
+> s'y brancheront (H9/H10/H5) ; (2) la hiérarchie « hub → … » s'applique aux écrans de base actuels
+> (intro/garage/circuit/pause/course/tableau), le hub arrivant en H1 ; (3) `pop()` rend le snapshot
+> `{screen, focus}` mais la restauration effective passe par la non-réinitialisation des écrans
+> couverts — le focus capturé reste disponible pour les écrans à venir. Tests : section H6 dans
+> `tests/improvements.mjs` (NavStack pur, contexte mapGamepad/pollGamepad, parcours garage
+> tirage→picker→retour→re-pick, filtres, garde mp) — verte ; parcours navigateur manuel différé
+> au test conjoint de fin de chantier.
 
 ## H7 — Indices qui suivent l'appareil (reprise de M8)
 
