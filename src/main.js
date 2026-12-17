@@ -1487,6 +1487,11 @@ function introGesture() {
   engineAudio.unlock(); // contexte audio créé dans le geste utilisateur (politique d'autoplay)
   const g = hubGesture({ canUnlock: titleMusic.canUnlock(), ready: hubReady });
   hubReady = g.ready;
+  // RELANCE dans le geste : sans elle _fails ne bouge plus après le refus au chargement,
+  // canUnlock() reste vrai à jamais et TOUS les gestes sont avalés (page « figée »).
+  // Avec : refus ici → _fails atteint 2 au geste suivant → le thème est déclarée impossible
+  // et le hub navigue. Succès ici → le thème tourne, le geste suivant navigue.
+  if (g.consume) titleMusic.start();
   return !g.consume; // true = le geste navigue le hub ; false = consumé par le thème
 }
 
